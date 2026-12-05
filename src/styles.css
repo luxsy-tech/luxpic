@@ -11,9 +11,9 @@
   --border: #2e313a;
   --text: #e9ebef;
   --text-dim: #9aa1ab;
-  --accent: #ff7043;
-  --accent-strong: #ff8a65;
-  --accent-soft: rgba(255, 112, 67, 0.16);
+  --accent: #722ec5;
+  --accent-strong: #9a63e8;
+  --accent-soft: rgba(114, 46, 197, 0.18);
   --danger: #ff5252;
   --canvas-bg: #0e0f13;
 }
@@ -120,14 +120,14 @@ kbd {
 
 .tbtn.active {
   background: var(--accent-soft);
-  border-color: rgba(255, 112, 67, 0.55);
+  border-color: rgba(139, 92, 246, 0.6);
   color: var(--accent-strong);
 }
 
 .tbtn.primary {
   background: var(--accent);
   border-color: var(--accent);
-  color: #241100;
+  color: #ffffff;
   font-weight: 600;
 }
 
@@ -236,8 +236,8 @@ input[type="color"] {
   align-items: center;
   gap: 8px;
   padding: 4px 6px 4px 12px;
-  background: rgba(255, 112, 67, 0.12);
-  border: 1px solid rgba(255, 112, 67, 0.5);
+  background: rgba(114, 46, 197, 0.16);
+  border: 1px solid rgba(139, 92, 246, 0.55);
   border-radius: 8px;
   font-size: 13px;
 }
@@ -315,7 +315,7 @@ input[type="color"] {
 }
 
 .logo span {
-  color: var(--accent);
+  color: var(--accent-strong);
 }
 
 .empty-card p {

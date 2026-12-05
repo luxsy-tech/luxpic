@@ -336,7 +336,7 @@ export function cornersOf(b: Rect): Array<[number, number]> {
 function drawSelection(ctx: CanvasRenderingContext2D, a: Annotation): void {
   const b = annBounds(ctx, a);
   ctx.save();
-  ctx.strokeStyle = "#ff7043";
+  ctx.strokeStyle = "#9a63e8";
   ctx.lineWidth = 1.5;
   ctx.setLineDash([6, 4]);
   ctx.strokeRect(b.x - 4, b.y - 4, b.w + 8, b.h + 8);
@@ -346,7 +346,7 @@ function drawSelection(ctx: CanvasRenderingContext2D, a: Annotation): void {
     const hs = 9;
     for (const [hx, hy] of cornersOf(b)) {
       ctx.fillStyle = "#ffffff";
-      ctx.strokeStyle = "#ff7043";
+      ctx.strokeStyle = "#9a63e8";
       ctx.lineWidth = 2;
       ctx.fillRect(hx - hs / 2, hy - hs / 2, hs, hs);
       ctx.strokeRect(hx - hs / 2, hy - hs / 2, hs, hs);
