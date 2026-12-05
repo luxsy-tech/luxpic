@@ -2829,7 +2829,9 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-global-shortcut",
  "tauri-plugin-updater",
+ "tokio",
  "url",
+ "windows-sys 0.61.2",
  "xcap",
 ]
 

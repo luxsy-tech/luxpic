@@ -7,6 +7,7 @@ import Overlay from "./Overlay";
 
 const m = vi.hoisted(() => ({
   captureRegion: vi.fn(async (_s: unknown) => undefined),
+  captureScrollRegion: vi.fn(async (_s: unknown) => undefined),
   cancelCapture: vi.fn(async () => undefined),
   log: vi.fn(async () => undefined),
   listeners: {} as Record<string, Array<(p: unknown) => void>>,
@@ -22,6 +23,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 vi.mock("../api", () => ({
   api: {
     captureRegion: m.captureRegion,
+    captureScrollRegion: m.captureScrollRegion,
     cancelCapture: m.cancelCapture,
     log: m.log,
   },
@@ -51,6 +53,7 @@ function style(el: HTMLElement) {
 
 beforeEach(() => {
   m.captureRegion.mockClear();
+  m.captureScrollRegion.mockClear();
   m.cancelCapture.mockClear();
   m.log.mockClear();
 });
@@ -217,5 +220,65 @@ describe("Aufnahme-Overlay – Bestaetigung", () => {
 
     expect(m.cancelCapture).toHaveBeenCalled();
     expect(m.captureRegion).not.toHaveBeenCalled();
+  });
+});
+
+describe("Aufnahme-Overlay – Scrollbild", () => {
+  it("Scrollbild-Button startet die Scroll-Aufnahme mit dem aktuellen Rahmen", async () => {
+    render(<Overlay />);
+    const root = document.querySelector(".ov-root")!;
+    draw(root, 100, 100, 400, 300);
+    // Rahmen vorher noch verschieben – das Ergebnis muss die aktuellen Werte haben
+    fireEvent.pointerDown(root, { button: 0, clientX: 250, clientY: 200 });
+    fireEvent.pointerMove(root, { clientX: 270, clientY: 230 });
+    fireEvent.pointerUp(root, { clientX: 270, clientY: 230 });
+
+    fireEvent.click(document.querySelector(".ov-scroll")!);
+
+    // Waehrenddessen zeigt das Badge den Scroll-Status
+    expect(document.querySelector(".ov-badge")!.textContent).toContain(
+      "Scrollbild wird aufgenommen",
+    );
+
+    await waitFor(() =>
+      expect(m.captureScrollRegion).toHaveBeenCalledWith({
+        x: 120,
+        y: 130,
+        w: 300,
+        h: 200,
+        vw: window.innerWidth,
+        vh: window.innerHeight,
+      }),
+    );
+    // Der normale Aufnehmen-Pfad darf NICHT mitlaufen
+    expect(m.captureRegion).not.toHaveBeenCalled();
+  });
+
+  it("Aufnehmen ruft NICHT die Scroll-Aufnahme", async () => {
+    render(<Overlay />);
+    const root = document.querySelector(".ov-root")!;
+    draw(root, 100, 100, 400, 300);
+
+    fireEvent.click(document.querySelector(".ov-accept:not(.ov-scroll)")!);
+
+    await waitFor(() => expect(m.captureRegion).toHaveBeenCalled());
+    expect(m.captureScrollRegion).not.toHaveBeenCalled();
+  });
+
+  it("Fehler beim Scrollbild zeigt die Fehlermeldung und erlaubt Neuwahl", async () => {
+    m.captureScrollRegion.mockRejectedValueOnce("Scroll-Aufnahme fehlgeschlagen");
+    render(<Overlay />);
+    const root = document.querySelector(".ov-root")!;
+    draw(root, 100, 100, 400, 300);
+
+    fireEvent.click(document.querySelector(".ov-scroll")!);
+
+    await waitFor(() =>
+      expect(document.querySelector(".ov-error")!.textContent).toContain(
+        "Scroll-Aufnahme fehlgeschlagen",
+      ),
+    );
+    // Auswahl ist wieder frei (neu aufziehen moeglich)
+    expect(document.querySelector(".ov-sel")).toBeNull();
   });
 });

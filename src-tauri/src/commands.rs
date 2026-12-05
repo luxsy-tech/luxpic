@@ -6,7 +6,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_global_shortcut::GlobalShortcutExt;
 
-use crate::{capture, CaptureInfo, LuxState};
+use crate::{capture, scroll_capture, CaptureInfo, LuxState};
 
 fn b64_err<E: std::fmt::Display>(e: E) -> String {
     format!("{e}")
@@ -53,15 +53,22 @@ pub struct MonitorInfo {
 }
 
 /// Overlay über den virtuellen Bildschirm zeigen (vom Hotkey/Button aufgerufen).
+/// Läuft gerade eine Scroll-Aufnahme, bricht der Hotkey stattdessen nur ab.
 #[tauri::command]
-pub async fn new_capture(app: AppHandle) -> Result<(), String> {
+pub async fn new_capture(app: AppHandle, state: State<'_, LuxState>) -> Result<(), String> {
+    if state.scroll_active.load(std::sync::atomic::Ordering::SeqCst) {
+        state.scroll_abort.store(true, std::sync::atomic::Ordering::SeqCst);
+        eprintln!("[LuxPic] Hotkey: laufende Scroll-Aufnahme abgebrochen");
+        return Ok(());
+    }
     crate::start_capture(&app);
     Ok(())
 }
 
 /// Aufnahme abbrechen und Overlay verstecken.
 #[tauri::command]
-pub async fn cancel_capture(app: AppHandle) -> Result<(), String> {
+pub async fn cancel_capture(app: AppHandle, state: State<'_, LuxState>) -> Result<(), String> {
+    state.scroll_abort.store(true, std::sync::atomic::Ordering::SeqCst);
     crate::hide_overlay(&app);
     Ok(())
 }
@@ -147,6 +154,173 @@ pub async fn capture_region(
     }
 
     Ok(result)
+}
+
+/// Radschritte pro Scroll-Schritt (2 Noten ~ 100-200 px, je nach App).
+const SCROLL_NOTCHES: i32 = 2;
+/// Wartezeit nach dem Scrollen bis zum nächsten Foto (Animation/Render).
+const SCROLL_SETTLE_MS: u64 = 400;
+
+/// Scroll-Aufnahme: den markierten Bereich beim automatischen Scrollen
+/// mehrfach fotografieren und zu EINEM langen Screenshot zusammensetzen.
+/// Siehe `scroll_capture` für Stitching und Offset-Suche.
+#[tauri::command]
+pub async fn capture_scroll_region(
+    app: AppHandle,
+    state: State<'_, LuxState>,
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    vw: f64,
+    vh: f64,
+) -> Result<CaptureResult, String> {
+    let info = state
+        .overlay
+        .lock()
+        .unwrap()
+        .ok_or_else(|| "Aufnahme wurde nicht vorbereitet.".to_string())?;
+
+    if vw <= 0.0 || vh <= 0.0 || w <= 0.0 || h <= 0.0 {
+        return Err("Der Auswahlbereich ist leer.".into());
+    }
+
+    // CSS → physische Virtuell-Bildschirm-Koordinaten (wie capture_region)
+    let sx = info.w as f64 / vw;
+    let sy = info.h as f64 / vh;
+    let mut ax = (info.x as f64 + x * sx).round() as i32;
+    let mut ay = (info.y as f64 + y * sy).round() as i32;
+    let mut aw = (w * sx).round().max(1.0) as u32;
+    let mut ah = (h * sy).round().max(1.0) as u32;
+
+    ax = ax.clamp(info.x, info.x.saturating_add(info.w as i32).saturating_sub(1));
+    ay = ay.clamp(info.y, info.y.saturating_add(info.h as i32).saturating_sub(1));
+    aw = aw.min((info.x as i64 + info.w as i64 - ax as i64).max(1) as u32);
+    ah = ah.min((info.y as i64 + info.h as i64 - ay as i64).max(1) as u32);
+
+    // Abbruchmöglichkeit vorbereiten (Hotkey/Esc setzen das Flag)
+    state.scroll_abort.store(false, std::sync::atomic::Ordering::SeqCst);
+    state.scroll_active.store(true, std::sync::atomic::Ordering::SeqCst);
+
+    // Eigenes Overlay verstecken: sonst wäre der Abdunkler mit im Bild.
+    crate::hide_overlay(&app);
+    tokio::time::sleep(std::time::Duration::from_millis(90)).await;
+
+    let outcome = scroll_loop(&state, ax, ay, aw, ah).await;
+
+    state.scroll_active.store(false, std::sync::atomic::Ordering::SeqCst);
+
+    let (img, steps) = match outcome {
+        Ok(v) => v,
+        Err(e) => {
+            // Fehler/Abbruch: Overlay wieder zeigen, damit erneut gewählt werden kann.
+            crate::show_overlay_window(&app);
+            return Err(e);
+        }
+    };
+
+    eprintln!(
+        "[LuxPic] Scroll-Aufnahme fertig: {steps} Schritt(e), {}x{} px",
+        img.width(),
+        img.height()
+    );
+
+    let png = capture::encode_png(&img)?;
+    let now = chrono::Local::now();
+    let name = format!(
+        "LuxPic_{}.png",
+        now.format("%Y-%m-%d_%H-%M-%S-%3f")
+    );
+    let path = luxpic_dir(&app)?.join(name);
+    std::fs::write(&path, &png).map_err(b64_err)?;
+
+    *state.capture.lock().unwrap() = Some(CaptureInfo {
+        path,
+        width: img.width(),
+        height: img.height(),
+    });
+
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.show();
+        let _ = win.unminimize();
+        let _ = win.set_focus();
+    }
+
+    let result = CaptureResult {
+        width: img.width(),
+        height: img.height(),
+    };
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.emit("capture:ready", result.clone());
+    }
+
+    Ok(result)
+}
+
+/// Die eigentliche Schleife: Foto → scrollen → Foto → Stitching, bis der
+/// Inhalt stillsteht, die Abbruchbedingung greift oder die Grenzen
+/// (Schritte/Höhe) erreicht sind.
+async fn scroll_loop(
+    state: &State<'_, LuxState>,
+    ax: i32,
+    ay: i32,
+    aw: u32,
+    ah: u32,
+) -> Result<(image::RgbaImage, u32), String> {
+    use std::sync::atomic::Ordering;
+
+    let aborted = || state.scroll_abort.load(Ordering::SeqCst);
+
+    let mut acc = match capture::capture_region_abs(ax, ay, aw, ah) {
+        Ok(img) => img,
+        Err(e) => return Err(e),
+    };
+    let mut prev = acc.clone();
+    let mut total: u32 = 0; // kumulierter Bildschirm-Scroll in Pixeln
+    let mut steps: u32 = 0;
+
+    // Maus in die Mitte des Bereichs (globale Bildschirmkoordinaten)
+    let cx = ax + (aw as i32) / 2;
+    let cy = ay + (ah as i32) / 2;
+
+    while steps < scroll_capture::MAX_STEPS && acc.height() < scroll_capture::MAX_TOTAL_H {
+        if aborted() {
+            return Err("Aufnahme abgebrochen.".into());
+        }
+
+        scroll_capture::scroll_wheel(cx, cy, SCROLL_NOTCHES)?;
+        tokio::time::sleep(std::time::Duration::from_millis(SCROLL_SETTLE_MS)).await;
+
+        if aborted() {
+            return Err("Aufnahme abgebrochen.".into());
+        }
+
+        let next = match capture::capture_region_abs(ax, ay, aw, ah) {
+            Ok(img) => img,
+            Err(e) => return Err(e),
+        };
+
+        // Inhalt steht still (Ende erreicht) → nächstes Foto verwerfen
+        if scroll_capture::is_still(&prev, &next) {
+            break;
+        }
+
+        let (s, err) = scroll_capture::find_scroll_offset(&prev, &next);
+        if err > scroll_capture::MATCH_MAX_ERR {
+            // Kein sauberer Anschluss (Inhalt komplett anders) → aufhören,
+            // statt ein lückenhaftes Bild zu erzeugen.
+            eprintln!("[LuxPic] Scroll-Aufnahme: Anschluss unsicher (err={err:.1})");
+            break;
+        }
+
+        total += s;
+        let skip = acc.height().saturating_sub(total);
+        acc = scroll_capture::append_scrolled(&acc, &next, skip);
+        prev = next;
+        steps += 1;
+    }
+
+    Ok((acc, steps))
 }
 
 /// Lettes Capture als Base64-PNG (das Frontend zeigt es als <img> an).

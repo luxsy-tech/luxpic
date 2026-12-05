@@ -121,13 +121,13 @@ function applyMove(o: Sel, start: Pt, p: Pt): Sel {
 
 export default function Overlay() {
   const [sel, setSel] = useState<Sel | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<null | "single" | "scroll">(null);
   const [error, setError] = useState<string | null>(null);
   const dragRef = useRef<Drag | null>(null);
   const selRef = useRef<Sel | null>(null);
   selRef.current = sel;
   const busyRef = useRef(false);
-  busyRef.current = busy;
+  busyRef.current = busy !== null;
 
   // Neues Aufnahme-Event: Auswahl zurücksetzen
   useEffect(() => {
@@ -135,7 +135,7 @@ export default function Overlay() {
     let unlisten: (() => void) | null = null;
     listen("overlay:begin", () => {
       setSel(null);
-      setBusy(false);
+      setBusy(null);
       setError(null);
       dragRef.current = null;
     })
@@ -157,32 +157,32 @@ export default function Overlay() {
     void api.cancelCapture().catch(() => undefined);
   }, []);
 
-  const confirm = useCallback(
-    async (s: Sel) => {
-      if (busyRef.current) return;
-      setBusy(true);
-      setError(null);
-      try {
-        await api.captureRegion({
-          x: s.x,
-          y: s.y,
-          w: s.w,
-          h: s.h,
-          vw: window.innerWidth,
-          vh: window.innerHeight,
-        });
-        // Rust versteckt das Overlay bei Erfolg selbst.
-        setSel(null);
-        setBusy(false);
-      } catch (e) {
-        // Fehlerfall: Rust zeigt das Overlay wieder – Auswahl erlauben es erneut.
-        setBusy(false);
-        setError(typeof e === "string" ? e : String(e));
-        setSel(null);
-      }
-    },
-    [],
-  );
+  const run = useCallback(async (s: Sel, mode: "single" | "scroll") => {
+    if (busyRef.current) return;
+    setBusy(mode);
+    setError(null);
+    try {
+      const fn = mode === "scroll" ? api.captureScrollRegion : api.captureRegion;
+      await fn({
+        x: s.x,
+        y: s.y,
+        w: s.w,
+        h: s.h,
+        vw: window.innerWidth,
+        vh: window.innerHeight,
+      });
+      // Rust versteckt das Overlay bei Erfolg selbst.
+      setSel(null);
+      setBusy(null);
+    } catch (e) {
+      // Fehlerfall: Rust zeigt das Overlay wieder – Auswahl erlauben es erneut.
+      setBusy(null);
+      setError(typeof e === "string" ? e : String(e));
+      setSel(null);
+    }
+  }, []);
+
+  const confirm = useCallback((s: Sel) => run(s, "single"), [run]);
 
   // Esc → abbrechen, Enter → Auswahl aufnehmen
   useEffect(() => {
@@ -323,7 +323,11 @@ export default function Overlay() {
             }}
           >
             {busy ? (
-              "Wird aufgenommen …"
+              busy === "scroll" ? (
+                "Scrollbild wird aufgenommen …"
+              ) : (
+                "Wird aufgenommen …"
+              )
             ) : (
               <>
                 {px}
@@ -334,6 +338,15 @@ export default function Overlay() {
                   onClick={() => void confirm(sel)}
                 >
                   Aufnehmen
+                </button>
+                <button
+                  type="button"
+                  className="ov-accept ov-scroll"
+                  title="Bereich beim automatischen Scrollen aufnehmen und zu einem langen Bild zusammensetzen"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={() => void run(sel, "scroll")}
+                >
+                  Scrollbild
                 </button>
               </>
             )}

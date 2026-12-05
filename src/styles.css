@@ -456,6 +456,17 @@ input[type="color"] {
   background: var(--accent-strong);
 }
 
+/* Scrollbild: zweiter Button als Outline (gehört zum Aufnehmen-Bereich) */
+.ov-badge .ov-scroll {
+  background: transparent;
+  border: 1px solid var(--accent-strong);
+}
+
+.ov-badge .ov-scroll:hover {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
 /* Acht Griffpunkte am Auswahlrahmen: verschieben/ändern der Kanten */
 .ov-handle {
   position: absolute;

@@ -28,6 +28,9 @@ base64 = "0.22"
 arboard = "3"
 rfd = "0.15"
 chrono = "0.4"
+# Nur für time::sleep in der Scroll-Aufnahme (Version/Features unifiziert
+# mit Tauri, das ohnehin nutzt)
+tokio = { version = "1", features = ["time"] }
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]
@@ -36,3 +39,7 @@ lto = true
 opt-level = 3
 panic = "abort"
 strip = true
+
+# Nur Windows: Maussteuerung fuer die Scroll-Aufnahme (SetCursorPos/Wheel).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }

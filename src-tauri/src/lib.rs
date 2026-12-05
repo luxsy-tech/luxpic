@@ -1,7 +1,9 @@
 mod capture;
 mod commands;
+mod scroll_capture;
 
 use std::sync::Mutex;
+use std::sync::atomic::AtomicBool;
 use std::time::{Duration, SystemTime};
 
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
@@ -29,6 +31,10 @@ pub struct LuxState {
     pub pending: Mutex<Option<PendingUpdate>>,
     /// Version, deren Download gerade läuft (verhindert Doppel-Downloads).
     pub downloading: Mutex<Option<String>>,
+    /// Läuft gerade eine Scroll-Aufnahme? (Hotkey bricht dann nur ab)
+    pub scroll_active: AtomicBool,
+    /// Abbruch-Signal für die laufende Scroll-Aufnahme.
+    pub scroll_abort: AtomicBool,
 }
 
 /// Ein im Hintergrund geladenes, signiertes Update.
@@ -295,6 +301,8 @@ pub fn run() {
             hotkey: Mutex::new(DEFAULT_HOTKEY.to_string()),
             pending: Mutex::new(None),
             downloading: Mutex::new(None),
+            scroll_active: AtomicBool::new(false),
+            scroll_abort: AtomicBool::new(false),
         })
         .setup(|app| {
             let handle = app.handle().clone();
@@ -347,6 +355,7 @@ pub fn run() {
             commands::new_capture,
             commands::cancel_capture,
             commands::capture_region,
+            commands::capture_scroll_region,
             commands::get_capture_b64,
             commands::copy_image,
             commands::pick_save_path,
