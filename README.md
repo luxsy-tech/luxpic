@@ -147,6 +147,21 @@ beliebigen eigenen Server.
   stillen Meldung im Log (kein Dialog) – angeboten wird erst, was es wirklich
   gibt
 
+## Download (Pakete)
+
+Fertige Installer für Version **1.0.0** liegen im Ordner [`packages/`](packages/)
+und im GitHub-Release [v1.0.0](https://github.com/luxsy-tech/luxpic/releases/tag/v1.0.0):
+
+| Plattform | Datei |
+| --- | --- |
+| Windows | `LuxPic_1.0.0_x64-setup.exe` (NSIS) oder `LuxPic_1.0.0_x64_en-US.msi` |
+| Linux | `LuxPic_1.0.0_amd64.AppImage`, `LuxPic_1.0.0_amd64.deb` oder `LuxPic-1.0.0-1.x86_64.rpm` |
+| macOS | `LuxPic_1.0.0_x64.dmg` (Intel; Apple Silicon via Rosetta) |
+
+Jede Installerdatei besitzt eine `.sig`-Signatur (die der Updater vor der
+Installation prüft); `update.json` ist der Update-Feed. Der Ordner `packages/`
+wird bei jedem Release-Tag frisch aus dem Workflow aktualisiert.
+
 ## Editor-Werkzeuge
 
 | Werkzeug | Taste | Beschreibung |
