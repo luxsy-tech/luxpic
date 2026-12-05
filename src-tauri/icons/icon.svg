@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- LuxPic Icon – gleiche Sprache wie Luxbox: dunkles Rundquadrat,
+       Mint-Verlaeufe, dunkle Konturen, oranges Badge oben rechts.
+       Motiv: isometrisches Screenshot-Panel mit Auswahl-Eckwinkeln. -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2a2f3a"/>
+      <stop offset="1" stop-color="#14161b"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="512" cy="470" r="330" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#9af2e6" stop-opacity="0.95"/>
+      <stop offset="1" stop-color="#5ec2b7" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="lid" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#8fe8dc"/>
+      <stop offset="1" stop-color="#5ec2b7"/>
+    </linearGradient>
+    <linearGradient id="left" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3a9d94"/>
+      <stop offset="1" stop-color="#27736d"/>
+    </linearGradient>
+    <linearGradient id="right" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2a7a73"/>
+      <stop offset="1" stop-color="#1b514d"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Hintergrund (identisch zu Luxbox) -->
+  <rect width="1024" height="1024" rx="228" fill="url(#bg)"/>
+
+  <!-- Licht im Inneren -->
+  <polygon points="512,285 763,430 512,575 261,430" fill="url(#glow)"/>
+
+  <g transform="translate(0,55)">
+    <!-- Panel-Koerper (isometrisch, wie die Luxbox-Kante) -->
+    <g stroke="#1b1e25" stroke-width="14" stroke-linejoin="round">
+      <polygon points="261,395 512,540 512,660 261,515" fill="url(#left)"/>
+      <polygon points="763,395 512,540 512,660 763,515" fill="url(#right)"/>
+      <!-- obere Panelflaeche -->
+      <polygon points="512,250 763,395 512,540 261,395" fill="url(#lid)"/>
+    </g>
+
+    <!-- Auswahl-Eckwinkel auf der Panelflaeche (Screenshot-Region) -->
+    <g fill="none" stroke="#f6fffd" stroke-width="30" stroke-linecap="round" stroke-linejoin="round">
+      <polyline points="572,305 512,250 452,305"/>
+      <polyline points="703,360 763,395 703,430"/>
+      <polyline points="452,505 512,540 572,505"/>
+      <polyline points="321,430 261,395 321,360"/>
+    </g>
+  </g>
+
+  <!-- Badge wie bei Luxbox -->
+  <circle cx="800" cy="236" r="58" fill="#f2a541" stroke="#1b1e25" stroke-width="14"/>
+</svg>
