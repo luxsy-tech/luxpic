@@ -1,6 +1,6 @@
 [package]
 name = "luxpic"
-version = "0.1.0"
+version = "1.0.0"
 description = "LuxPic – Bildschirmbereich aufnehmen und direkt bearbeiten"
 authors = ["LuxPic"]
 edition = "2024"

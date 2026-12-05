@@ -1,25 +1,29 @@
-# Baut LuxPic fuer Windows und legt bei jedem Version-Tag ein GitHub-Release
-# mit Installer, Signatur (.sig) und Update-Manifest (update.json) an.
-# Die App prueft automatisch:
-#   https://github.com/luxsy-tech/luxpic/releases/latest/download/update.json
+# Baut LuxPic fuer Windows (NSIS + MSI), Linux (AppImage/deb/rpm) und
+# macOS (DMG) und legt bei jedem Version-Tag ein GitHub-Release mit den
+# Installern, Signaturen (.sig) und dem Update-Manifest (update.json) an.
 #
 # Ausloeser:
 #   - Push eines Tags  v*         -> Bauen + Release anlegen
-#   - manuell (workflow_dispatch) -> nur Bauen, Artefakte im Workflow-Lauf
+#   - manuell (workflow_dispatch) -> nur bauen, Artefakte im Workflow-Lauf
 #
 # Voraussetzung: Repo-Secret TAURI_SIGNING_PRIVATE_KEY (Inhalt der Datei
 # src-tauri/keys/luxpic-private.key). Ohne den Schluessel liefert der Build
 # keine .sig-Datei und das Update-Manifest kann nicht erzeugt werden.
 #
-# WARUM NUR WINDOWS:
-# LuxPic nutzt Windows-spezifische Bausteine (xcap-Bildschirmaufnahme,
-# Systemtray, NSIS-Installer/Updater). Ein Linux/macOS-Build waere hier
-# sinnlos - der Updater-Feed liefert ohnehin nur den Windows-Eintrag.
+# WARUM ubuntu-24.04 (nicht ubuntu-latest): rpm 4.18 baut mit dem
+# gebuendelten fpm der Tauri-Bundler zuverlaessig (bei ubuntu-latest brach
+# das bei Luxbox ab); 24.04 liefert zudem libwebkit2gtk-4.1 fuer Tauri v2.
 #
-# WARUM die Versionspruefung wie bei Luxbox:
-# Das Release-Tag muss exakt v<version> aus tauri.conf.json sein, sonst
-# kundigt das Manifest eine Version an, die nicht dem Paket entspricht
-# (der Updater lehnt solche Pakete bei der Signaturpruefung ab).
+# WARUM macos-15-intel (nicht macos-15/macos-latest): Kapazitaet – bei Luxbox
+# kamen arm64-Runner mehrfach nie dran ("job was not acquired"). Intel-
+# Runner sind Standard- und kostenlos; das x64-DMG laeuft auf ARM-Macs via
+# Rosetta. Der Job laeuft mit continue-on-error, darf den Lauf nie rot
+# machen (Lektion aus dem Luxbox-Workflow).
+#
+# WARUM rpm im selben Lauf: Tauri baut alle Linux-Ziele in einem Befehl;
+# die rpm-Werkzeuge sind ueber apt installiert. Schlaegt eine Format-Erzeugung
+# fehl, bricht der gesamte Linux-Lauf ab – Windows und macOS sind davon
+# unabhaengig (eigene Jobs).
 
 name: Release
 
@@ -33,7 +37,77 @@ permissions:
 
 jobs:
   build:
-    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            artifact: windows
+          - os: ubuntu-24.04
+            artifact: linux
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+
+      # Tauri braucht auf Linux WebKitGTK, AppImage-/deb-Werkzeuge und rpm
+      - name: Linux-Abhaengigkeiten installieren
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev rpm
+
+      - name: Abhaengigkeiten installieren
+        run: npm ci
+
+      # Das Release-Tag muss exakt v<version> aus tauri.conf.json sein,
+      # sonst waeren die Download-URLs im Update-Manifest nicht erreichbar.
+      - name: Tag gegen tauri.conf.json pruefen
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          want="v$(node -p "require('./src-tauri/tauri.conf.json').version")"
+          if [ "$GITHUB_REF_NAME" != "$want" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME passt nicht zur Version in tauri.conf.json ($want)"
+            exit 1
+          fi
+          echo "Tag und Version passen: $want"
+
+      # Signierter Build: TAURI_SIGNING_PRIVATE_KEY erzeugt beim
+      # "tauri build" automatisch die .sig-Dateien neben den Installern.
+      - name: Bauen (Installer, signiert)
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: npm run tauri build
+
+      # Nur Windows erzeugt das Update-Manifest (braucht den NSIS-Installer).
+      # Die Download-URLs zeigen auf dieses Release; "releases/latest" leitet
+      # immer auf die juengste Version um – das ist der Feed der App.
+      - name: Update-Manifest erzeugen (update-feed/)
+        if: startsWith(github.ref, 'refs/tags/v') && runner.os == 'Windows'
+        shell: bash
+        run: |
+          ver="${GITHUB_REF_NAME#v}"
+          base="https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}"
+          node scripts/make-update-manifest.mjs "$ver" "$base" "LuxPic ${GITHUB_REF_NAME}"
+
+      - name: Artefakte hochladen
+        uses: actions/upload-artifact@v6
+        with:
+          name: dist-${{ matrix.artifact }}
+          if-no-files-found: error
+          path: |
+            src-tauri/target/release/bundle/**
+            update-feed/**
+
+  # Eigenstaendiger Job (siehe Kopfkommentar "WARUM macos-15-intel").
+  build_mac:
+    runs-on: macos-15-intel
+    continue-on-error: true
     steps:
       - uses: actions/checkout@v5
 
@@ -56,41 +130,32 @@ jobs:
           fi
           echo "Tag und Version passen: $want"
 
-      # Signierter NSIS-Build: TAURI_SIGNING_PRIVATE_KEY erzeugt beim
-      # "tauri build" automatisch die .sig-Datei neben dem Installer.
-      - name: Bauen (NSIS-Installer, signiert)
+      # macOS: DMG, unsigned (kein Apple-Zertifikat). CSC_IDENTITY_AUTO_DISCOVERY
+      # verhindert erfolglose Zertifikats-Suchen.
+      - name: Bauen (DMG, signiert mit Update-Schluessel)
+        continue-on-error: true
         env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
         run: npm run tauri build
 
-      # update-feed/ enthaht: Installer + .sig + update.json mit der
-      # Download-URL auf dieses Release (GitHub leitet "releases/latest"
-      # immer auf die juengste Version um - das ist der Feed der App).
-      - name: Update-Manifest erzeugen (update-feed/)
-        if: startsWith(github.ref, 'refs/tags/v')
-        shell: bash
-        run: |
-          ver="${GITHUB_REF_NAME#v}"
-          base="https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}"
-          node scripts/make-update-manifest.mjs "$ver" "$base" "LuxPic ${GITHUB_REF_NAME}"
-
+      # warn statt error: ein Mac-Lauf ohne Ergebnis kostet nur das DMG
       - name: Artefakte hochladen
-        if: startsWith(github.ref, 'refs/tags/v')
         uses: actions/upload-artifact@v6
         with:
-          name: dist-windows
-          if-no-files-found: error
-          path: update-feed/*
+          name: dist-mac
+          if-no-files-found: warn
+          path: src-tauri/target/release/bundle/**
 
   release:
-    # Wie bei Luxbox: nur wenn der Build sicher erfolgreich war und ein
-    # Tag ausgeloest hat; ein manuell abgebrochener Lauf erzeugt kein Release.
+    # Wie bei Luxbox: nur wenn win/linux sicher success sind, ein Tag
+    # ausgeloest hat und kein manueller Abbruch vorliegt.
     if: |
       always() &&
       !cancelled() &&
       startsWith(github.ref, 'refs/tags/v') &&
       needs.build.result == 'success'
-    needs: build
+    needs: [build, build_mac]
     runs-on: ubuntu-latest
     steps:
       - name: Artefakte herunterladen
@@ -99,19 +164,25 @@ jobs:
           path: dist
           merge-multiple: true
 
+      # Alle Dateien flach sammeln (gh release mag keine Unterverzeichnisse)
+      - name: Dateien flach ablegen
+        run: |
+          mkdir -p release-files
+          find dist -type f -exec cp {} release-files/ \;
+          ls -lh release-files/
+
       - name: Release anlegen oder aktualisieren
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
         run: |
-          ls -lh dist/
           # GH_REPO setzt den Ziel-Repo explizit - der Job hat kein Git-Checkout,
           # an dem sich gh sonst orientieren wuerde.
           if gh release view "$GITHUB_REF_NAME" --repo "$GH_REPO" >/dev/null 2>&1; then
             echo "Release existiert bereits - Artefakte werden ersetzt."
-            gh release upload "$GITHUB_REF_NAME" dist/* --clobber --repo "$GH_REPO"
+            gh release upload "$GITHUB_REF_NAME" release-files/* --clobber --repo "$GH_REPO"
           else
-            gh release create "$GITHUB_REF_NAME" dist/* \
+            gh release create "$GITHUB_REF_NAME" release-files/* \
               --repo "$GH_REPO" \
               --title "LuxPic $GITHUB_REF_NAME" \
               --generate-notes
