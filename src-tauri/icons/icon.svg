@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- LuxPic-Icon: Luxbox-Theme (Lila-Verlauf, Low-Poly-Facetten,
+       Navy-Konturen, Orange-Akzent), eigenes Motiv: Kamera. -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#722EC5"/>
+      <stop offset="0.55" stop-color="#461983"/>
+      <stop offset="1" stop-color="#260E52"/>
+    </linearGradient>
+    <radialGradient id="shine" cx="512" cy="300" r="620" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#9A63E8" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#9A63E8" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="body" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#F3EFE8"/>
+      <stop offset="1" stop-color="#C9C1B4"/>
+    </linearGradient>
+    <linearGradient id="hump" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#DCD5C9"/>
+      <stop offset="1" stop-color="#B7AD9E"/>
+    </linearGradient>
+    <linearGradient id="lens" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFC46B"/>
+      <stop offset="1" stop-color="#F2A541"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Hintergrund: Rundquadrat, exakt die Luxbox-Verlaufsfarben -->
+  <rect width="1024" height="1024" rx="228" fill="url(#bg)"/>
+  <rect width="1024" height="1024" rx="228" fill="url(#shine)"/>
+
+  <!-- Blickfinder oben (Facette) -->
+  <polygon points="384,312 432,256 592,256 624,312"
+           fill="url(#hump)" stroke="#241A38" stroke-width="18" stroke-linejoin="miter"/>
+  <circle cx="512" cy="286" r="24" fill="#F2A541" stroke="#241A38" stroke-width="10"/>
+
+  <!-- Gehaeuse: oktagonale Low-Poly-Form -->
+  <polygon points="212,372 272,312 752,312 812,372 812,652 752,712 272,712 212,652"
+           fill="url(#body)"/>
+  <!-- Facetten: Licht oben, Schatten unten -->
+  <polygon points="272,312 752,312 512,512" fill="#FFFFFF" fill-opacity="0.16"/>
+  <polygon points="752,712 812,652 812,372" fill="#241A38" fill-opacity="0.12"/>
+  <polygon points="272,712 212,652 212,372" fill="#241A38" fill-opacity="0.18"/>
+  <polygon points="212,372 272,312 272,512" fill="#FFFFFF" fill-opacity="0.22"/>
+  <!-- Gehaeuse-Kontur ueber den Facetten -->
+  <polygon points="212,372 272,312 752,312 812,372 812,652 752,712 272,712 212,652"
+           fill="none" stroke="#241A38" stroke-width="18" stroke-linejoin="miter"/>
+
+  <!-- Objektiv: dunkler Sechseck-Ring, Iris, orange Kern-Gluehglut -->
+  <polygon points="702,512 607,676 417,676 322,512 417,348 607,348"
+           fill="#241A38"/>
+  <polygon points="642,512 577,625 447,625 382,512 447,399 577,399"
+           fill="#3B3453"/>
+  <polygon points="587,512 549,577 475,577 437,512 475,447 549,447"
+           fill="url(#lens)"/>
+  <!-- Glanz-Facette im Objektiv -->
+  <polygon points="468,472 524,447 486,516" fill="#FFFFFF" fill-opacity="0.45"/>
+</svg>
