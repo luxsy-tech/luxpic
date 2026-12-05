@@ -9,15 +9,18 @@ import { uid } from "../types";
 import {
   annBounds,
   clampRect,
+  cornersOf,
   drawScene,
   hitTest,
   intersects,
+  isResizable,
   normRect,
   resetBlurCache,
   translate,
 } from "./render";
 import Toolbar, { type HistoryUi } from "./Toolbar";
 import SettingsDialog from "./Settings";
+import PasteDialog, { type PasteMode } from "./PasteDialog";
 import HotkeyChips from "../HotkeyChips";
 import { accelToDisplay } from "../hotkey";
 import { IconCamera, IconOpen } from "./Icons";
@@ -56,7 +59,16 @@ interface DragInter {
   origin: Snapshot;
   moved: boolean;
 }
-type Interact = DrawInter | CropInter | DragInter | null;
+interface ResizeInter {
+  kind: "resize";
+  id: string;
+  /** Ecke:0 = oben links,1 = oben rechts,2 = unten rechts,3 = unten links */
+  corner: number;
+  start: Pt;
+  origin: Snapshot;
+  moved: boolean;
+}
+type Interact = DrawInter | CropInter | DragInter | ResizeInter | null;
 
 interface Style {
   color: string;
@@ -119,6 +131,10 @@ export default function Editor() {
   const [tabIndex, setTabIndex] = useState(-1);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [combineDir, setCombineDir] = useState<"v" | "h">("v");
+  /** Wartendes Clipboard-Bild bis zur Platzierungsentscheidung. */
+  const [pastePending, setPastePending] = useState<HTMLImageElement | null>(null);
+  /** Zoom: "fit" = an Fenster anpassen, Zahl = fester Faktor. */
+  const [zoom, setZoom] = useState<"fit" | number>("fit");
 
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -366,11 +382,35 @@ export default function Editor() {
   }, []);
 
   const dpr = window.devicePixelRatio || 1;
-  const scale = (() => {
+  const fitScale = (() => {
     if (!doc.image || box.w <= 0 || box.h <= 0) return 1;
     const fit = Math.min((box.w - 40) / doc.crop.w, (box.h - 40) / doc.crop.h);
     return Math.max(0.02, Math.min(fit, 8));
   })();
+  const scale = zoom === "fit" ? fitScale : zoom;
+
+  /** Zoomfaktor relativ zum aktuellen Stand ändern. */
+  const zoomBy = (f: number) => {
+    setZoom((z) => {
+      const base = z === "fit" ? fitScale : z;
+      return Math.min(8, Math.max(0.05, base * f));
+    });
+  };
+  const zoomByRef = useRef(zoomBy);
+  zoomByRef.current = zoomBy;
+
+  // Mausrad über dem Bild zoomt
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (!docRef.current.image) return;
+      e.preventDefault();
+      zoomByRef.current(e.deltaY < 0 ? 1.15 : 1 / 1.15);
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, []);
 
   /* ---------------------------- Zeichnen ----------------------------- */
 
@@ -635,6 +675,27 @@ export default function Editor() {
 
     if (tool === "select") {
       const ctx = e.currentTarget.getContext("2d");
+      // 1) Griffpunkt der ausgewählten Form?
+      const current = d.annotations.find((a) => a.id === sel);
+      if (current && ctx && isResizable(current.type)) {
+        const b = annBounds(ctx, current);
+        const tol = 10 / scale;
+        const idx = cornersOf(b).findIndex(
+          ([hx, hy]) => Math.abs(p.x - hx) <= tol && Math.abs(p.y - hy) <= tol,
+        );
+        if (idx >= 0) {
+          interRef.current = {
+            kind: "resize",
+            id: current.id,
+            corner: idx,
+            start: p,
+            origin: snapshot(d),
+            moved: false,
+          };
+          return;
+        }
+      }
+      // 2) Annotation unter dem Zeiger?
       const hit = ctx ? hitTest(ctx, d, p.x, p.y, 9 / scale) : null;
       if (hit) {
         setSel(hit.id);
@@ -688,6 +749,55 @@ export default function Editor() {
         ...prev,
         annotations: base.map((a) => (a.id === id ? translate(a, dx, dy) : a)),
       }));
+    } else if (inter.kind === "resize") {
+      const ctx = e.currentTarget.getContext("2d");
+      const a0 = inter.origin.annotations.find((x) => x.id === inter.id);
+      if (!ctx || !a0) return;
+      const b0 = annBounds(ctx, a0);
+      // Anker = gegenüberliegende Ecke (bleibt fix)
+      const [ax, ay] = cornersOf(b0)[(inter.corner + 2) % 4];
+      let geom: { x: number; y: number; w: number; h: number };
+      let patched: Annotation;
+      if (a0.type === "image") {
+        // Bilder behalten das Seitenverhältnis
+        const aspect = a0.w / Math.max(1, a0.h);
+        const nw = Math.max(16, Math.abs(p.x - ax));
+        const nh = Math.max(16, nw / aspect);
+        geom = {
+          x: Math.round(p.x < ax ? ax - nw : ax),
+          y: Math.round(p.y < ay ? ay - nh : ay),
+          w: Math.round(nw),
+          h: Math.round(nh),
+        };
+        patched = { ...a0, ...geom };
+      } else if (
+        a0.type === "rect" ||
+        a0.type === "ellipse" ||
+        a0.type === "highlight" ||
+        a0.type === "blackout" ||
+        a0.type === "blur"
+      ) {
+        const r = normRect(ax, ay, p.x, p.y);
+        if (r.w < 4 || r.h < 4) return;
+        geom = { x: r.x, y: r.y, w: r.w, h: r.h };
+        patched = { ...a0, ...geom };
+      } else {
+        return; // nicht skalierbar (isResizable sollte das ausschließen)
+      }
+      if (
+        geom.x !== b0.x ||
+        geom.y !== b0.y ||
+        Math.abs(geom.w - b0.w) > 0.5 ||
+        Math.abs(geom.h - b0.h) > 0.5
+      ) {
+        inter.moved = true;
+        const id = inter.id;
+        const base = inter.origin.annotations;
+        setDoc((prev) => ({
+          ...prev,
+          annotations: base.map((x) => (x.id === id ? patched : x)),
+        }));
+      }
     }
   };
 
@@ -715,7 +825,7 @@ export default function Editor() {
       return;
     }
 
-    // drag
+    // drag / resize
     if (inter.moved) {
       record(inter.origin);
     }
@@ -734,6 +844,14 @@ export default function Editor() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // Einfügen-Dialog: Esc schließt, sonst keine Kürzel
+      if (pastePending) {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          setPastePending(null);
+        }
+        return;
+      }
       // Einstellungs-Dialog hat eigene Tastaturlogik
       if (settingsOpen) return;
       const t = e.target as HTMLElement | null;
@@ -978,9 +1096,8 @@ export default function Editor() {
 
   /**
    * Bild aus der Zwischenablage (Strg+V).
-   * - Mit offenem Bild: als verschiebbares Objekt zentriert einfügen
-   *   (ggf. automatisch verkleinert) – direkt anwählbar und ziehbar.
-   * - Strg+Shift+V oder kein Bild offen: als neuer Verlaufseintrag.
+   * - Mit offenem Bild: Platzierungs-Dialog (übereinander / unten / oben)
+   * - Strg+Shift+V oder kein Bild offen: als neuer Verlaufseintrag
    */
   const pasteFromClipboard = async (asNew: boolean) => {
     try {
@@ -993,7 +1110,7 @@ export default function Editor() {
       img.onload = () => {
         const d = docRef.current;
         if (!asNew && d.image) {
-          pasteAsObject(d, img);
+          setPastePending(img);
         } else {
           addTab(img, img.naturalWidth, img.naturalHeight);
           showToast(
@@ -1007,6 +1124,83 @@ export default function Editor() {
     } catch (e) {
       showToast(typeof e === "string" ? e : String(e));
     }
+  };
+
+  /** Platzierung nach dem Einfügen-Dialog. */
+  const applyPaste = (mode: PasteMode) => {
+    const img = pastePending;
+    if (!img) return;
+    const d = docRef.current;
+    setPastePending(null);
+    if (mode === "over") {
+      if (d.image) pasteAsObject(d, img);
+      return;
+    }
+    stackPaste(d, img, mode);
+  };
+
+  /**
+   * Clipboard-Bild flach unter (mode "below") oder über ("above") das
+   * offene Bild setzen. Die Breite bleibt konstant – das Clipboard-Bild
+   * wird auf die Breite skaliert (nie vergrößert). Beim Einfügen oben
+   * rutscht der alte Inhalt mitsamt allen Annotationen nach unten.
+   */
+  const stackPaste = (d: Doc, clip: HTMLImageElement, mode: "below" | "above") => {
+    if (!d.image) return;
+    const oldW = d.crop.w;
+    const oldH = d.crop.h;
+    const s = Math.min(1, oldW / clip.naturalWidth);
+    const w = Math.max(1, Math.round(clip.naturalWidth * s));
+    const h = Math.max(1, Math.round(clip.naturalHeight * s));
+    const newH = oldH + h;
+    const x = Math.round((oldW - w) / 2);
+
+    const out = document.createElement("canvas");
+    out.width = oldW;
+    out.height = newH;
+    const ctx = out.getContext("2d");
+    if (!ctx) return;
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, oldW, newH);
+    const base = composeDoc(d, false);
+    if (mode === "below") {
+      if (base) ctx.drawImage(base, 0, 0);
+      ctx.drawImage(clip, x, oldH, w, h);
+    } else {
+      ctx.drawImage(clip, x, 0, w, h);
+      if (base) ctx.drawImage(base, 0, h);
+    }
+
+    record(snapshot(docRef.current));
+    setDoc((prev) => ({
+      ...prev,
+      image: out,
+      crop: { x: 0, y: 0, w: oldW, h: newH },
+      annotations:
+        mode === "above" ? prev.annotations.map((a) => translate(a, 0, h)) : prev.annotations,
+    }));
+    resetBlurCache();
+    setSel(null);
+    showToast(
+      `${mode === "below" ? "Unten" : "Oben"} eingefügt (${oldW} × ${newH} px) – Strg+Z macht rückgängig`,
+    );
+  };
+
+  /** Auswahl in der Zeichenreihenfolge verschieben (1 = nach vorn). */
+  const moveSelectionLayer = (dir: 1 | -1) => {
+    const id = sel;
+    if (!id) return;
+    const d = docRef.current;
+    const idx = d.annotations.findIndex((a) => a.id === id);
+    const to = idx + dir;
+    if (idx < 0 || to < 0 || to >= d.annotations.length) return;
+    record(snapshot(d));
+    setDoc((prev) => {
+      const arr = prev.annotations.slice();
+      const [item] = arr.splice(idx, 1);
+      arr.splice(to, 0, item);
+      return { ...prev, annotations: arr };
+    });
   };
 
   /**
@@ -1068,6 +1262,7 @@ export default function Editor() {
 
   const selAnn = doc.annotations.find((a) => a.id === sel) ?? null;
   const selectedToolContext = (selAnn?.type ?? null) as ToolId | null;
+  const selIndex = sel ? doc.annotations.findIndex((a) => a.id === sel) : -1;
 
   const historyUi: HistoryUi = {
     count: tabs.length,
@@ -1127,6 +1322,17 @@ export default function Editor() {
         hotkeyDisplay={accelToDisplay(hotkey)}
         onSettings={() => setSettingsOpen(true)}
         history={historyUi}
+        selection={
+          selAnn && tool === "select" && selIndex >= 0
+            ? {
+                // Nach vorn = höherer Index (wird zuletzt gezeichnet)
+                canRaise: selIndex < doc.annotations.length - 1,
+                canLower: selIndex > 0,
+              }
+            : null
+        }
+        onRaise={() => moveSelectionLayer(1)}
+        onLower={() => moveSelectionLayer(-1)}
       />
 
 
@@ -1240,7 +1446,32 @@ export default function Editor() {
             <span>
               {doc.crop.w} × {doc.crop.h} px
             </span>
-            <span>{Math.round(scale * 100)} %</span>
+            <span className="zoom-group" role="group" aria-label="Zoom">
+              <button
+                type="button"
+                className="tbtn tiny"
+                title="Kleiner (Mausrad über dem Bild)"
+                onClick={() => zoomBy(1 / 1.25)}
+              >
+                −
+              </button>
+              <button
+                type="button"
+                className="tbtn tiny zoom-value"
+                title="Auf Anpassen zurücksetzen"
+                onClick={() => setZoom("fit")}
+              >
+                {Math.round(scale * 100)} %
+              </button>
+              <button
+                type="button"
+                className="tbtn tiny"
+                title="Größer (Mausrad über dem Bild)"
+                onClick={() => zoomBy(1.25)}
+              >
+                +
+              </button>
+            </span>
           </>
         )}
         <span className="hotkey-note">
@@ -1261,6 +1492,15 @@ export default function Editor() {
           showToast(`Hotkey geändert: ${accelToDisplay(a)}`);
         }}
       />
+
+      {pastePending && (
+        <PasteDialog
+          width={pastePending.naturalWidth}
+          height={pastePending.naturalHeight}
+          onChoose={applyPaste}
+          onCancel={() => setPastePending(null)}
+        />
+      )}
     </div>
   );
 }

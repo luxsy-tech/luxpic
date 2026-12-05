@@ -5,6 +5,7 @@ import {
   IconArrow,
   IconBlackout,
   IconBlur,
+  IconBringFront,
   IconCamera,
   IconCaretDown,
   IconCopy,
@@ -22,6 +23,7 @@ import {
   IconRect,
   IconRedo,
   IconSave,
+  IconSendBack,
   IconText,
   IconUndo,
 } from "./Icons";
@@ -111,6 +113,10 @@ interface ToolbarProps {
   hotkeyDisplay: string;
   onSettings: () => void;
   history: HistoryUi;
+  /** Auswahl aktiv? + ob Nach-vorn/Nach-hinten möglich ist (Reihenfolge). */
+  selection: { canRaise: boolean; canLower: boolean } | null;
+  onRaise: () => void;
+  onLower: () => void;
 }
 
 export default function Toolbar(props: ToolbarProps) {
@@ -140,6 +146,9 @@ export default function Toolbar(props: ToolbarProps) {
     hotkeyDisplay,
     onSettings,
     history,
+    selection,
+    onRaise,
+    onLower,
   } = props;
 
   const ctxType = tool === "select" ? props.selectedToolContext : tool;
@@ -240,6 +249,32 @@ export default function Toolbar(props: ToolbarProps) {
               />
               <span className="range-val">{blurStrength} px</span>
             </label>
+          )}
+
+          {selection && (
+            <>
+              <div className="group-sep" />
+              <button
+                type="button"
+                className="tbtn"
+                disabled={!selection.canRaise}
+                onClick={onRaise}
+                title="Auswahl nach vorn"
+                aria-label="Auswahl nach vorn"
+              >
+                <IconBringFront />
+              </button>
+              <button
+                type="button"
+                className="tbtn"
+                disabled={!selection.canLower}
+                onClick={onLower}
+                title="Auswahl nach hinten"
+                aria-label="Auswahl nach hinten"
+              >
+                <IconSendBack />
+              </button>
+            </>
           )}
         </div>
       )}

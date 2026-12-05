@@ -127,7 +127,7 @@ beliebigen eigenen Server.
 
 | Werkzeug | Taste | Beschreibung |
 | --- | --- | --- |
-| Auswählen | V | Klicken = auswählen, Ziehen = verschieben, Entf = löschen, Doppelklick = Text bearbeiten |
+| Auswählen | V | Klicken = auswählen, Ziehen = verschieben, **Griffpunkte = skalieren** (Bilder proportionsgetreu), Entf = löschen, Doppelklick = Text bearbeiten |
 | Pfeil | A | Pfeil von Start zur Spitze |
 | Freihand | P | Freihand zeichnen |
 | Linie | L | Gerade Linie |
@@ -141,10 +141,17 @@ beliebigen eigenen Server.
 | Zuschneiden | C | Ausschnitt ziehen, Enter anwenden, Esc abbrechen |
 
 **Weitere Tasten:** Strg+Z Rückgängig · Strg+Y Wiederholen · Strg+C Kopieren
-(in die Zwischenablage) · Strg+V Bild aus der Zwischenablage als
-**verschiebbares Objekt** ins offene Bild einfügen (zentriert, bei Bedarf
-verkleinert; mit der Maus positionieren, Entf entfernt es) · Strg+Shift+V als
-neues Bild im Verlauf · Strg+S Speichern (PNG oder JPEG).
+(in die Zwischenablage) · **Strg+V** fragt, wie ein Bild aus der Zwischenablage
+eingefügt wird: *Übereinander* (verschiebbares Objekt, mit Griffpunkten
+skalierbar), *Unten anfügen* oder *Oben anfügen* (das Bild wächst, der
+bisherige Inhalt und alle Annotationen wandern dabei korrekt mit) ·
+Strg+Shift+V als neues Bild im Verlauf · Strg+S Speichern (PNG oder JPEG).
+
+**Zoom:** Mausrad über dem Bild zoomt, in der Statusleiste gibt es
+− / Prozent (zurück auf „Anpassen") / +. Ist eine Auswahl aktiv, ändern die
+Layer-Knöpte in der Toolbar deren **Reihenfolge** („Auswahl nach vorn /
+hinten") – so lässt sich bei überlappenden Objekten bestimmen, was oben
+liegt.
 
 Farben, Linienstärken und Schriftgrößen wirken auch auf ein bereits
 ausgewähltes Objekt (im Werkzeug „Auswählen“).

@@ -179,3 +179,19 @@ export const IconCaretDown = ({ size = 12 }: IconProps) => (
     <path d="M6 9.5l6 6 6-6" />
   </svg>
 );
+
+/** Auswahl nach vorn (vorderes Blatt hervorgehoben). */
+export const IconBringFront = ({ size = 18 }: IconProps) => (
+  <svg {...base(size)}>
+    <rect x="4" y="4" width="11" height="11" rx="1.5" strokeDasharray="3 2.4" />
+    <rect x="9" y="9" width="11" height="11" rx="1.5" fill="currentColor" fillOpacity="0.35" />
+  </svg>
+);
+
+/** Auswahl nach hinten (hinteres Blatt hervorgehoben). */
+export const IconSendBack = ({ size = 18 }: IconProps) => (
+  <svg {...base(size)}>
+    <rect x="4" y="4" width="11" height="11" rx="1.5" fill="currentColor" fillOpacity="0.35" />
+    <rect x="9" y="9" width="11" height="11" rx="1.5" strokeDasharray="3 2.4" />
+  </svg>
+);

@@ -255,7 +255,7 @@ input[type="color"] {
   display: flex;
   align-items: center;
   justify-content: center;
-  overflow: hidden;
+  overflow: auto;
   background:
     radial-gradient(rgba(255, 255, 255, 0.03) 1px, transparent 1px) 0 0 / 22px 22px,
     var(--canvas-bg);
@@ -263,6 +263,7 @@ input[type="color"] {
 
 .canvas-wrap {
   position: relative;
+  margin: auto;
   box-shadow:
     0 0 0 1px rgba(255, 255, 255, 0.07),
     0 14px 48px rgba(0, 0, 0, 0.55);
@@ -656,6 +657,82 @@ input[type="color"] {
   font-size: 13px;
   color: var(--text-dim);
   margin: 12px 0 0;
+}
+
+/* ------------------------- Einfügen-Dialog ------------------------- */
+
+.paste-card {
+  width: min(600px, calc(100vw - 48px));
+}
+
+.paste-dims {
+  color: var(--text-dim);
+  font-size: 13px;
+  margin: 0 0 14px;
+}
+
+.paste-choices {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+
+.paste-choice {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  padding: 16px 10px 14px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  color: var(--text-dim);
+  cursor: pointer;
+  text-align: center;
+}
+
+.paste-choice:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.paste-choice strong {
+  font-size: 13.5px;
+  color: var(--text);
+}
+
+.paste-choice span {
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.paste-choice svg {
+  color: var(--accent-strong);
+}
+
+/* --------------------------- Zoom-Leiste ---------------------------- */
+
+.tbtn.tiny {
+  height: 22px;
+  min-width: 22px;
+  padding: 0 5px;
+  font-size: 13px;
+}
+
+.zoom-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  background: var(--panel-2);
+  border-radius: 6px;
+  padding: 1px;
+}
+
+.zoom-value {
+  min-width: 54px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 
 /* ------------------------ Verlauf (Navigation) ---------------------- */
