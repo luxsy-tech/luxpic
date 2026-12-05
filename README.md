@@ -51,8 +51,16 @@ Jedes Screenshot landet automatisch im Verlauf der laufenden Sitzung:
   bleiben erhalten
 - Jeder Eintrag besitzt **eigene Annotationen und ein eigenes Undo-Protokoll**
   (auch beim Hin- und Herspringen)
-- Maximal 12 Einträge pro Sitzung (älteste werden verworfen); nach einem
-  Neustart ist der Verlauf leer – die PNG-Dateien bleiben 48 h erhalten
+- **Dauerhaft gespeichert**: Jedes Capture landet automatisch in
+  `C:\Users\<Benutzer>\Pictures\LuxPic` (Ordner wird beim ersten Capture
+  angelegt); auch Zusammenführungen werden dort abgelegt
+- **Nach Neustart**: LuxPic lädt die 12 neuesten Bilder aus diesem Ordner
+  chronologisch wieder in den Verlauf – die komplette History bleibt in dem
+  Ordner, weitere Bilder sind über *Öffnen …* zugänglich
+- Annotationen und Undo-Stände gelten pro Sitzung; endgültige Ergebnisse mit
+  Strg+S dauerhaft speichern
+- In der Leiste bleiben maximal 12 Einträge (beim nächsten Capture wird der
+  älteste verworfen – die Datei bleibt erhalten)
 
 ## Auto-Update (GitHub Releases)
 
@@ -213,6 +221,7 @@ scripts/
 - Das Overlay ist ein transparentes Vollbildfenster; erst **nach** der Auswahl
   wird es ausgeblendet und der Bereich aufgezeichnet – die eigene Abdunklung
   landet nie im Bild.
-- Screenshots liegen temporär unter
-  `%APPDATA%\com.luxpic.desktop\captures\` und werden nach 48 Stunden entfernt.
+- Screenshots liegen dauerhaft unter `%USERPROFILE%\Pictures\LuxPic` und
+  werden nie automatisch gelöscht (nur das alte Temp-Verzeichnis
+  `%APPDATA%\com.luxpic.desktop\captures\` wird nach 48 Stunden geleert).
 - Schließt der Editor, bleibt LuxPic im Tray aktiv (Menü: *Beenden*).

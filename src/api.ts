@@ -57,6 +57,9 @@ export const api = {
   installUpdate: () => invoke<void>("install_update"),
   readClipboardImage: () =>
     invoke<{ b64: string; width: number; height: number } | null>("read_clipboard_image"),
+  listHistory: () =>
+    invoke<Array<{ path: string; name: string; mtime: number }>>("list_history"),
+  saveToHistory: (b64: string) => invoke<string>("save_to_history", { b64 }),
   log: (message: string) =>
     invoke<void>("log_message", { message }).catch(() => {
       /* Logging ist optional */

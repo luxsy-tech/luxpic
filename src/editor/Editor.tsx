@@ -38,6 +38,13 @@ function timeLabel(t: number): string {
   });
 }
 
+/** Anzeigename aus Dateiname: "LuxPic_2026-12-05_14-33-12-483" -> "14:33:12". */
+function historyLabel(name: string): string {
+  const m = /_(\d{2})-(\d{2})-(\d{2})(?:-\d+)?$/.exec(name);
+  const time = m ? `${m[1]}:${m[2]}:${m[3]}` : name;
+  return name.includes("Kombi") ? `Kombi ${time}` : time;
+}
+
 interface Pt {
   x: number;
   y: number;
@@ -163,6 +170,75 @@ export default function Editor() {
         setHotkeyDefault(s.default);
       })
       .catch((e) => void api.log(`get_settings: ${String(e)}`));
+    return () => {
+      dead = true;
+    };
+  }, []);
+
+  // Beim Start: dauerhaften Verlauf aus Pictures\LuxPic laden (die neuesten
+  // MAX_TABS Bilder, chronologisch) – auch nach Neustart verfügbar.
+  useEffect(() => {
+    let dead = false;
+    (async () => {
+      try {
+        const items = await api.listHistory();
+        if (dead || items.length === 0) return;
+        const recent = items.slice(-MAX_TABS);
+        const loaded = await Promise.all(
+          recent.map(async (it) => {
+            try {
+              const b64 = await api.readFileB64(it.path);
+              const img = await new Promise<HTMLImageElement | null>((resolve) => {
+                const i = new Image();
+                i.onload = () => resolve(i);
+                i.onerror = () => resolve(null);
+                i.src = `data:image/png;base64,${b64}`;
+              });
+              if (!img) return null;
+              const entry: HistoryTab = {
+                id: uid(),
+                image: img,
+                crop: { x: 0, y: 0, w: img.naturalWidth, h: img.naturalHeight },
+                annotations: [],
+                past: [],
+                future: [],
+                label: historyLabel(it.name),
+                created: it.mtime * 1000,
+                checked: true,
+              };
+              return entry;
+            } catch {
+              return null;
+            }
+          }),
+        );
+        if (dead) return;
+        const hist = loaded.filter((t): t is HistoryTab => t !== null);
+        if (hist.length === 0) return;
+
+        // Falls schon ein Capture lief (Race): Live-Zustand behalten,
+        // History davor einsortieren.
+        const current = flushCurrent(tabsRef.current);
+        const merged = [...hist, ...current];
+        applyTabs(merged, merged.length - 1);
+        resetBlurCache();
+        if (current.length === 0) {
+          const last = merged[merged.length - 1];
+          setDoc({ image: last.image, crop: { ...last.crop }, annotations: [] });
+          pastRef.current = [];
+          futureRef.current = [];
+          syncHist();
+          setSel(null);
+          setDraft(null);
+          setCropDraft(null);
+          setTextEdit(null);
+          setTool((t) => (t === "select" ? "arrow" : t));
+        }
+        showToast(`Verlauf geladen: ${hist.length} Screenshots`);
+      } catch (e) {
+        void api.log(`history-load: ${String(e)}`);
+      }
+    })();
     return () => {
       dead = true;
     };
@@ -1115,6 +1191,17 @@ export default function Editor() {
 
     addTab(out, W, H, `Kombination (${parts.length})`);
     showToast(`Kombination erstellt: ${W} × ${H} px aus ${parts.length} Screenshots`);
+    // Dauerhaft im Verlauf ablegen (Pictures\LuxPic)
+    void (async () => {
+      try {
+        const b64 = await toB64(out, "image/png");
+        await api.saveToHistory(b64);
+      } catch (e) {
+        showToast(
+          `Kombination konnte nicht im Verlauf gespeichert werden: ${typeof e === "string" ? e : String(e)}`,
+        );
+      }
+    })();
   };
 
   const toB64 = async (canvas: HTMLCanvasElement, type: string, quality?: number): Promise<string> => {

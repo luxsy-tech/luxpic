@@ -1,8 +1,6 @@
 //! IPC-Kommandos für das Frontend.
 
 use std::borrow::Cow;
-use std::path::PathBuf;
-
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -12,6 +10,19 @@ use crate::{capture, CaptureInfo, LuxState};
 
 fn b64_err<E: std::fmt::Display>(e: E) -> String {
     format!("{e}")
+}
+
+/// Dauerhafter Verzeichnis für Screenshots: Pictures\LuxPic
+/// (angelegt beim ersten Bedarf; hier lebt die komplette History).
+fn luxpic_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+    let base = app
+        .path()
+        .picture_dir()
+        .or_else(|_| app.path().app_data_dir())
+        .map_err(b64_err)?;
+    let dir = base.join("LuxPic");
+    std::fs::create_dir_all(&dir).map_err(b64_err)?;
+    Ok(dir)
 }
 
 #[derive(Serialize, Clone)]
@@ -39,16 +50,6 @@ pub struct MonitorInfo {
     pub width: u32,
     pub height: u32,
     pub name: String,
-}
-
-fn captures_dir(app: &AppHandle) -> Result<PathBuf, String> {
-    let dir = app
-        .path()
-        .app_data_dir()
-        .map_err(b64_err)?
-        .join("captures");
-    std::fs::create_dir_all(&dir).map_err(b64_err)?;
-    Ok(dir)
 }
 
 /// Overlay über den virtuellen Bildschirm zeigen (vom Hotkey/Button aufgerufen).
@@ -117,15 +118,12 @@ pub async fn capture_region(
     };
 
     let png = capture::encode_png(&img)?;
+    let now = chrono::Local::now();
     let name = format!(
-        "snip_{}_{}.png",
-        chrono::Local::now().format("%Y%m%d_%H%M%S"),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.subsec_millis())
-            .unwrap_or(0)
+        "LuxPic_{}.png",
+        now.format("%Y-%m-%d_%H-%M-%S-%3f")
     );
-    let path = captures_dir(&app)?.join(name);
+    let path = luxpic_dir(&app)?.join(name);
     std::fs::write(&path, &png).map_err(b64_err)?;
 
     *state.capture.lock().unwrap() = Some(CaptureInfo {
@@ -566,7 +564,7 @@ pub async fn install_update(
     Ok(())
 }
 
-/// Update-Feed-URL speichern (leer = Auto-Update deaktivieren).
+/// Update-Feed-URL speichern (leer = GitHub-Standard-Feed).
 #[tauri::command]
 pub async fn set_update_url(app: AppHandle, value: String) -> Result<String, String> {
     let value = value.trim().to_string();
@@ -581,4 +579,60 @@ pub async fn set_update_url(app: AppHandle, value: String) -> Result<String, Str
     settings.update_url = value.clone();
     crate::save_settings(&app, &settings)?;
     Ok(value)
+}
+
+/* ------------------------- Persistenter Verlauf -------------------------- */
+
+#[derive(Serialize)]
+pub struct HistoryItem {
+    pub path: String,
+    pub name: String,
+    pub mtime: u64,
+}
+
+/// Alle PNGs aus Pictures\LuxPic, chronologisch sortiert (älteste zuerst).
+#[tauri::command]
+pub async fn list_history(app: AppHandle) -> Result<Vec<HistoryItem>, String> {
+    let dir = luxpic_dir(&app)?;
+    let mut items: Vec<HistoryItem> = Vec::new();
+    if let Ok(rd) = std::fs::read_dir(&dir) {
+        for entry in rd.flatten() {
+            let p = entry.path();
+            if p
+                .extension()
+                .map(|e| e.eq_ignore_ascii_case("png"))
+                .unwrap_or(false)
+            {
+                let name = p
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                let mtime = entry
+                    .metadata()
+                    .ok()
+                    .and_then(|m| m.modified().ok())
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                items.push(HistoryItem {
+                    path: p.to_string_lossy().into_owned(),
+                    name,
+                    mtime,
+                });
+            }
+        }
+    }
+    items.sort_by_key(|i| i.mtime);
+    Ok(items)
+}
+
+/// Ein zusammengesetztes Bild dauerhaft im Verlauf ablegen (Pfad zurück).
+#[tauri::command]
+pub async fn save_to_history(app: AppHandle, b64: String) -> Result<String, String> {
+    let bytes = B64.decode(b64).map_err(b64_err)?;
+    let now = chrono::Local::now();
+    let name = format!("LuxPic_Kombi_{}.png", now.format("%Y-%m-%d_%H-%M-%S-%3f"));
+    let path = luxpic_dir(&app)?.join(name);
+    std::fs::write(&path, bytes).map_err(b64_err)?;
+    Ok(path.to_string_lossy().into_owned())
 }
