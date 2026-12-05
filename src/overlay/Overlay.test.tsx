@@ -1,0 +1,221 @@
+//! Tests fuer das Aufnahme-Overlay: Auswahl nach dem Aufziehen noch
+//! verschieben/ändern, erst Doppelklick/Enter/Button nimmt auf.
+
+import { fireEvent, render, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import Overlay from "./Overlay";
+
+const m = vi.hoisted(() => ({
+  captureRegion: vi.fn(async (_s: unknown) => undefined),
+  cancelCapture: vi.fn(async () => undefined),
+  log: vi.fn(async () => undefined),
+  listeners: {} as Record<string, Array<(p: unknown) => void>>,
+}));
+
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: (name: string, cb: (p: unknown) => void) => {
+    (m.listeners[name] ||= []).push(cb);
+    return Promise.resolve(() => undefined);
+  },
+}));
+
+vi.mock("../api", () => ({
+  api: {
+    captureRegion: m.captureRegion,
+    cancelCapture: m.cancelCapture,
+    log: m.log,
+  },
+}));
+
+/** Auswahl aufziehen: (x1,y1) -> (x2,y2). */
+function draw(root: Element, x1: number, y1: number, x2: number, y2: number) {
+  fireEvent.pointerDown(root, { button: 0, clientX: x1, clientY: y1 });
+  fireEvent.pointerMove(root, { clientX: x2, clientY: y2 });
+  fireEvent.pointerUp(root, { clientX: x2, clientY: y2 });
+}
+
+function selEl(): HTMLElement {
+  const el = document.querySelector(".ov-sel");
+  if (!el) throw new Error("keine Auswahl vorhanden");
+  return el as HTMLElement;
+}
+
+function style(el: HTMLElement) {
+  return {
+    x: parseFloat(el.style.left),
+    y: parseFloat(el.style.top),
+    w: parseFloat(el.style.width),
+    h: parseFloat(el.style.height),
+  };
+}
+
+beforeEach(() => {
+  m.captureRegion.mockClear();
+  m.cancelCapture.mockClear();
+  m.log.mockClear();
+});
+
+describe("Aufnahme-Overlay – Auswahl aendern", () => {
+  it("Aufziehen legt die Auswahl fest, ohne sofort aufzunehmen", () => {
+    render(<Overlay />);
+    const root = document.querySelector(".ov-root")!;
+    draw(root, 100, 100, 400, 300);
+
+    expect(style(selEl())).toEqual({ x: 100, y: 100, w: 300, h: 200 });
+    expect(document.querySelectorAll(".ov-handle")).toHaveLength(8);
+    expect(document.querySelector(".ov-accept")).toBeTruthy();
+    // Der Kern des neuen Verhaltens: KEIN Sofort-Aufnehmen
+    expect(m.captureRegion).not.toHaveBeenCalled();
+  });
+
+  it("Innen ziehen verschiebt den Rahmen (Groesse bleibt)", () => {
+    render(<Overlay />);
+    const root = document.querySelector(".ov-root")!;
+    draw(root, 100, 100, 400, 300);
+
+    fireEvent.pointerDown(root, { button: 0, clientX: 250, clientY: 200 }); // Mitte
+    fireEvent.pointerMove(root, { clientX: 300, clientY: 230 });
+    fireEvent.pointerUp(root, { clientX: 300, clientY: 230 });
+
+    expect(style(selEl())).toEqual({ x: 150, y: 130, w: 300, h: 200 });
+    expect(m.captureRegion).not.toHaveBeenCalled();
+  });
+
+  it("Griffpunkt se ändert die Groesse (Kante folgt dem Zeiger)", () => {
+    render(<Overlay />);
+    const root = document.querySelector(".ov-root")!;
+    draw(root, 100, 100, 400, 300); // rechte untere Ecke = (400,300)
+
+    fireEvent.pointerDown(root, { button: 0, clientX: 400, clientY: 300 });
+    fireEvent.pointerMove(root, { clientX: 460, clientY: 350 });
+    fireEvent.pointerUp(root, { clientX: 460, clientY: 350 });
+
+    expect(style(selEl())).toEqual({ x: 100, y: 100, w: 360, h: 250 });
+    expect(m.captureRegion).not.toHaveBeenCalled();
+  });
+
+  it("Griffpunkt nw verschiebt die linke obere Ecke", () => {
+    render(<Overlay />);
+    const root = document.querySelector(".ov-root")!;
+    draw(root, 100, 100, 400, 300); // linke obere Ecke = (100,100)
+
+    fireEvent.pointerDown(root, { button: 0, clientX: 100, clientY: 100 });
+    fireEvent.pointerMove(root, { clientX: 140, clientY: 130 });
+    fireEvent.pointerUp(root, { clientX: 140, clientY: 130 });
+
+    expect(style(selEl())).toEqual({ x: 140, y: 130, w: 260, h: 170 });
+    expect(m.captureRegion).not.toHaveBeenCalled();
+  });
+
+  it("Rahmen bleibt beim Verschieben im Bildschirm", () => {
+    render(<Overlay />);
+    const root = document.querySelector(".ov-root")!;
+    draw(root, 900, 600, 1000, 700);
+
+    // Weit nach oben links ziehen -> klebt am Rand (0,0)
+    fireEvent.pointerDown(root, { button: 0, clientX: 950, clientY: 650 });
+    fireEvent.pointerMove(root, { clientX: -500, clientY: -500 });
+    fireEvent.pointerUp(root, { clientX: -500, clientY: -500 });
+
+    const s = style(selEl());
+    expect(s.x).toBeGreaterThanOrEqual(0);
+    expect(s.y).toBeGreaterThanOrEqual(0);
+    expect(s.x + s.w).toBeLessThanOrEqual(window.innerWidth);
+    expect(s.y + s.h).toBeLessThanOrEqual(window.innerHeight);
+  });
+
+  it("Klick ohne Zug laesst die vorhandene Auswahl stehen", () => {
+    render(<Overlay />);
+    const root = document.querySelector(".ov-root")!;
+    draw(root, 100, 100, 400, 300);
+
+    // Klick ausserhalb ohne Bewegung (frueher: Abbruch)
+    fireEvent.pointerDown(root, { button: 0, clientX: 700, clientY: 500 });
+    fireEvent.pointerUp(root, { clientX: 700, clientY: 500 });
+
+    expect(style(selEl())).toEqual({ x: 100, y: 100, w: 300, h: 200 });
+    expect(m.cancelCapture).not.toHaveBeenCalled();
+    expect(m.captureRegion).not.toHaveBeenCalled();
+  });
+
+  it("Aufziehen ausserhalb waehlt einen neuen Bereich", () => {
+    render(<Overlay />);
+    const root = document.querySelector(".ov-root")!;
+    draw(root, 100, 100, 400, 300);
+
+    draw(root, 500, 400, 600, 480);
+
+    expect(style(selEl())).toEqual({ x: 500, y: 400, w: 100, h: 80 });
+    expect(m.captureRegion).not.toHaveBeenCalled();
+  });
+});
+
+describe("Aufnahme-Overlay – Bestaetigung", () => {
+  it("Enter nimmt mit dem aktuellen Rahmen auf", async () => {
+    render(<Overlay />);
+    const root = document.querySelector(".ov-root")!;
+    draw(root, 100, 100, 400, 300);
+    // Nach dem Aendern: erst verschieben, DANN Enter
+    fireEvent.pointerDown(root, { button: 0, clientX: 250, clientY: 200 });
+    fireEvent.pointerMove(root, { clientX: 270, clientY: 220 });
+    fireEvent.pointerUp(root, { clientX: 270, clientY: 220 });
+
+    fireEvent.keyDown(window, { key: "Enter" });
+
+    await waitFor(() =>
+      expect(m.captureRegion).toHaveBeenCalledWith({
+        x: 120,
+        y: 120,
+        w: 300,
+        h: 200,
+        vw: window.innerWidth,
+        vh: window.innerHeight,
+      }),
+    );
+  });
+
+  it("Doppelklick innerhalb nimmt auf", () => {
+    render(<Overlay />);
+    const root = document.querySelector(".ov-root")!;
+    draw(root, 100, 100, 400, 300);
+
+    fireEvent.doubleClick(root, { clientX: 200, clientY: 150 });
+
+    expect(m.captureRegion).toHaveBeenCalledWith(
+      expect.objectContaining({ x: 100, y: 100, w: 300, h: 200 }),
+    );
+  });
+
+  it("Doppelklick ausserhalb nimmt NICHT auf", () => {
+    render(<Overlay />);
+    const root = document.querySelector(".ov-root")!;
+    draw(root, 100, 100, 400, 300);
+
+    fireEvent.doubleClick(root, { clientX: 800, clientY: 600 });
+
+    expect(m.captureRegion).not.toHaveBeenCalled();
+  });
+
+  it("Aufnehmen-Button nimmt auf", () => {
+    render(<Overlay />);
+    const root = document.querySelector(".ov-root")!;
+    draw(root, 100, 100, 400, 300);
+
+    fireEvent.click(document.querySelector(".ov-accept")!);
+
+    expect(m.captureRegion).toHaveBeenCalledWith(
+      expect.objectContaining({ x: 100, y: 100, w: 300, h: 200 }),
+    );
+  });
+
+  it("Esc bricht ab", () => {
+    render(<Overlay />);
+    const root = document.querySelector(".ov-root")!;
+    draw(root, 100, 100, 400, 300);
+
+    fireEvent.keyDown(window, { key: "Escape" });
+
+    expect(m.cancelCapture).toHaveBeenCalled();
+    expect(m.captureRegion).not.toHaveBeenCalled();
+  });
+});

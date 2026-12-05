@@ -438,6 +438,46 @@ input[type="color"] {
   z-index: 2;
 }
 
+/* „Aufnehmen"-Button im Größen-Badge */
+.ov-badge .ov-accept {
+  pointer-events: auto;
+  margin-left: 8px;
+  padding: 1px 9px;
+  background: var(--accent);
+  color: #fff;
+  border: none;
+  border-radius: 4px;
+  font-size: 11px;
+  line-height: 1.5;
+  cursor: pointer;
+}
+
+.ov-badge .ov-accept:hover {
+  background: var(--accent-strong);
+}
+
+/* Acht Griffpunkte am Auswahlrahmen: verschieben/ändern der Kanten */
+.ov-handle {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  margin: -5px 0 0 -5px;
+  background: #fff;
+  border: 1.5px solid var(--accent);
+  border-radius: 2px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+  pointer-events: auto;
+}
+
+.ov-handle.nw { left: 0; top: 0; cursor: nwse-resize; }
+.ov-handle.n  { left: 50%; top: 0; cursor: ns-resize; }
+.ov-handle.ne { left: 100%; top: 0; cursor: nesw-resize; }
+.ov-handle.e  { left: 100%; top: 50%; cursor: ew-resize; }
+.ov-handle.se { left: 100%; top: 100%; cursor: nwse-resize; }
+.ov-handle.s  { left: 50%; top: 100%; cursor: ns-resize; }
+.ov-handle.sw { left: 0; top: 100%; cursor: nesw-resize; }
+.ov-handle.w  { left: 0; top: 50%; cursor: ew-resize; }
+
 .ov-hint {
   position: absolute;
   left: 50%;

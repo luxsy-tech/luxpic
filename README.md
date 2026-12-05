@@ -8,8 +8,11 @@ Bildschirmbereich per Tastenkombination aufnehmen und direkt im Editor bearbeite
 1. **Strg + Shift + A** drücken (global, funktioniert in jedem Programm – der
    Hotkey ist frei konfigurierbar, siehe unten)
    → Bildschirm wird abgedunkelt, Auswahl-Crosshair erscheint.
-2. Bereich aufziehen und loslassen → LuxPic nimmt genau diesen Bereich auf
-   (funktioniert über mehrere Monitore, auch bei Systemskalierung ≠ 100 %).
+2. Bereich aufziehen und loslassen → die Auswahl bleibt stehen und lässt sich
+   noch ändern: **innen ziehen** verschiebt den Rahmen, die **acht Griffpunkte**
+   (Ecken und Ränder) ändern die Größe. Erst **Doppelklick**, **Enter** oder der
+   **„Aufnehmen“**-Button startet die Aufnahme (funktioniert über mehrere
+   Monitore, auch bei Systemskalierung ≠ 100 %). Mit **Esc** bricht man ab.
 3. Der Editor öffnet sich automatisch mit dem Screenshot.
 
 Zusätzlich startbar über den Button **„Neue Aufnahme“** im Editor oder das

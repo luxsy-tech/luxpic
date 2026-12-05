@@ -1,6 +1,9 @@
 //! Vollbild-Overlay zur Auswahl eines Bildschirmbereichs.
-//! Das Fenster liegt transparent über dem (virtuellen) Bildschirm;
-//! beim Loslassen nimmt Rust den Bereich auf.
+//! Das Fenster liegt transparent über dem (virtuellen) Bildschirm.
+//! Nach dem Aufziehen bleibt die Auswahl aktiv: sie lässt sich verschieben
+//! und über acht Griffpunkte in der Größe ändern. Erst Doppelklick, Enter
+//! oder der „Aufnehmen"-Button startet die Aufnahme – ein erneutes Aufziehen
+//! (außerhalb des Rahmens) wählt einen neuen Bereich.
 
 import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -18,13 +21,113 @@ interface Sel {
   h: number;
 }
 
+type Handle = "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w";
+
+type Drag =
+  | { kind: "draw"; start: Pt; prev: Sel | null }
+  | { kind: "move"; start: Pt; orig: Sel }
+  | { kind: "resize"; handle: Handle; start: Pt; orig: Sel };
+
+const HANDLES: Handle[] = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
+/** Mindestgröße des Rahmens in CSS-Pixeln. */
+const MIN = 8;
+/** Trefferzone um die Griffpunkt-Mitte (± px). */
+const HIT = 7;
+
+/** Mitte eines Griffpunkts relativ zum Auswahlrahmen. */
+function handlePos(s: Sel, h: Handle): Pt {
+  const cx = s.x + s.w / 2;
+  const cy = s.y + s.h / 2;
+  switch (h) {
+    case "nw":
+      return { x: s.x, y: s.y };
+    case "n":
+      return { x: cx, y: s.y };
+    case "ne":
+      return { x: s.x + s.w, y: s.y };
+    case "e":
+      return { x: s.x + s.w, y: cy };
+    case "se":
+      return { x: s.x + s.w, y: s.y + s.h };
+    case "s":
+      return { x: cx, y: s.y + s.h };
+    case "sw":
+      return { x: s.x, y: s.y + s.h };
+    case "w":
+      return { x: s.x, y: cy };
+  }
+}
+
+/** Griffpunkt suchen, dessen Trefferzone den Punkt enthält. */
+function hitHandle(s: Sel, p: Pt): Handle | null {
+  for (const h of HANDLES) {
+    const c = handlePos(s, h);
+    if (Math.abs(p.x - c.x) <= HIT && Math.abs(p.y - c.y) <= HIT) return h;
+  }
+  return null;
+}
+
+/** Auswahl an den Bildschirmrändern begrenzen. */
+function clampSel(s: Sel): Sel {
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const w = Math.min(s.w, vw);
+  const h = Math.min(s.h, vh);
+  return {
+    x: Math.max(0, Math.min(s.x, vw - w)),
+    y: Math.max(0, Math.min(s.y, vh - h)),
+    w,
+    h,
+  };
+}
+
+/** Rahmen an einem Griffpunkt verändern (Kante folgt dem Zeiger). */
+function applyResize(h: Handle, o: Sel, p: Pt): Sel {
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  let l = o.x;
+  let t = o.y;
+  let r = o.x + o.w;
+  let b = o.y + o.h;
+  if (h.includes("w")) l = Math.min(p.x, r - MIN);
+  if (h.includes("e")) r = Math.max(p.x, l + MIN);
+  if (h.includes("n")) t = Math.min(p.y, b - MIN);
+  if (h.includes("s")) b = Math.max(p.y, t + MIN);
+  // Bildschirmgrenzen
+  l = Math.max(0, l);
+  t = Math.max(0, t);
+  r = Math.min(vw, r);
+  b = Math.min(vh, b);
+  // Nach dem Begrenzen Mindestgröße erzwingen (Kante „klebt" am Rand)
+  if (r - l < MIN) {
+    if (h.includes("w")) l = Math.max(0, r - MIN);
+    else r = Math.min(vw, l + MIN);
+  }
+  if (b - t < MIN) {
+    if (h.includes("n")) t = Math.max(0, b - MIN);
+    else b = Math.min(vh, t + MIN);
+  }
+  return { x: l, y: t, w: r - l, h: b - t };
+}
+
+/** Rahmen verschieben (bleibt im Bildschirm). */
+function applyMove(o: Sel, start: Pt, p: Pt): Sel {
+  return clampSel({
+    ...o,
+    x: o.x + (p.x - start.x),
+    y: o.y + (p.y - start.y),
+  });
+}
+
 export default function Overlay() {
   const [sel, setSel] = useState<Sel | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const startRef = useRef<Pt | null>(null);
+  const dragRef = useRef<Drag | null>(null);
   const selRef = useRef<Sel | null>(null);
   selRef.current = sel;
+  const busyRef = useRef(false);
+  busyRef.current = busy;
 
   // Neues Aufnahme-Event: Auswahl zurücksetzen
   useEffect(() => {
@@ -34,7 +137,7 @@ export default function Overlay() {
       setSel(null);
       setBusy(false);
       setError(null);
-      startRef.current = null;
+      dragRef.current = null;
     })
       .then((u) => {
         if (dead) u();
@@ -50,24 +153,13 @@ export default function Overlay() {
   const cancel = useCallback(() => {
     setSel(null);
     setError(null);
-    startRef.current = null;
+    dragRef.current = null;
     void api.cancelCapture().catch(() => undefined);
   }, []);
 
-  // Esc → abbrechen
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        cancel();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [cancel]);
-
   const confirm = useCallback(
     async (s: Sel) => {
+      if (busyRef.current) return;
       setBusy(true);
       setError(null);
       try {
@@ -92,13 +184,31 @@ export default function Overlay() {
     [],
   );
 
+  // Esc → abbrechen, Enter → Auswahl aufnehmen
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        cancel();
+      } else if (e.key === "Enter" && !busyRef.current && selRef.current) {
+        e.preventDefault();
+        void confirm(selRef.current);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [cancel, confirm]);
+
   const point = (e: React.PointerEvent<HTMLDivElement>): Pt => ({
     x: e.clientX,
     y: e.clientY,
   });
 
+  const inside = (s: Sel, p: Pt): boolean =>
+    p.x >= s.x && p.x <= s.x + s.w && p.y >= s.y && p.y <= s.y + s.h;
+
   const onDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (busy) return;
+    if (busyRef.current) return;
     if (e.button !== 0) return;
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
@@ -106,51 +216,82 @@ export default function Overlay() {
       /* z.B. synthetische Events ohne aktiven Pointer */
     }
     const p = point(e);
-    startRef.current = p;
     setError(null);
+    const s = selRef.current;
+    if (s) {
+      const h = hitHandle(s, p);
+      if (h) {
+        dragRef.current = { kind: "resize", handle: h, start: p, orig: s };
+        return;
+      }
+      if (inside(s, p)) {
+        dragRef.current = { kind: "move", start: p, orig: s };
+        return;
+      }
+    }
+    dragRef.current = { kind: "draw", start: p, prev: s };
     setSel({ x: p.x, y: p.y, w: 0, h: 0 });
   };
 
   const onMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    const start = startRef.current;
-    if (!start || busy) return;
+    const d = dragRef.current;
+    if (!d || busyRef.current) return;
     const p = point(e);
-    setSel({
-      x: Math.min(start.x, p.x),
-      y: Math.min(start.y, p.y),
-      w: Math.abs(p.x - start.x),
-      h: Math.abs(p.y - start.y),
-    });
+    if (d.kind === "draw") {
+      setSel({
+        x: Math.min(d.start.x, p.x),
+        y: Math.min(d.start.y, p.y),
+        w: Math.abs(p.x - d.start.x),
+        h: Math.abs(p.y - d.start.y),
+      });
+    } else if (d.kind === "move") {
+      setSel(applyMove(d.orig, d.start, p));
+    } else {
+      setSel(applyResize(d.handle, d.orig, p));
+    }
   };
 
   const onUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    const start = startRef.current;
-    startRef.current = null;
+    const d = dragRef.current;
+    dragRef.current = null;
     try {
       e.currentTarget.releasePointerCapture(e.pointerId);
     } catch {
       /* egal */
     }
-    if (!start || busy) return;
+    if (!d || busyRef.current) return;
+    if (d.kind !== "draw") return; // move/resize: Zustand steht bereits
     const p = point(e);
     const s: Sel = {
-      x: Math.min(start.x, p.x),
-      y: Math.min(start.y, p.y),
-      w: Math.abs(p.x - start.x),
-      h: Math.abs(p.y - start.y),
+      x: Math.min(d.start.x, p.x),
+      y: Math.min(d.start.y, p.y),
+      w: Math.abs(p.x - d.start.x),
+      h: Math.abs(p.y - d.start.y),
     };
     const dpr = window.devicePixelRatio || 1;
     if (s.w * dpr < 4 || s.h * dpr < 4) {
-      // Klick ohne Zug → abbrechen
-      cancel();
+      // Klick ohne Zug: vorherige Auswahl stehen lassen (sonst neu beginnen)
+      setSel(d.prev);
       return;
     }
-    setSel(s);
-    void confirm(s);
+    // Auswahl festlegen – NICHT sofort aufnehmen, erst bestätigen.
+    setSel(clampSel(s));
+  };
+
+  // Doppelklick innerhalb des Rahmens → aufnehmen
+  const onDouble = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (busyRef.current) return;
+    const s = selRef.current;
+    if (!s) return;
+    const p = { x: e.clientX, y: e.clientY };
+    if (inside(s, p)) void confirm(s);
   };
 
   const dpr = window.devicePixelRatio || 1;
   const badgeAbove = sel ? sel.y > 30 : true;
+  const px = sel
+    ? `${Math.max(1, Math.round(sel.w * dpr))} × ${Math.max(1, Math.round(sel.h * dpr))} px`
+    : "";
 
   return (
     <div
@@ -158,6 +299,7 @@ export default function Overlay() {
       onPointerDown={onDown}
       onPointerMove={onMove}
       onPointerUp={onUp}
+      onDoubleClick={onDouble}
       onContextMenu={(e) => e.preventDefault()}
     >
       {!sel && !error && <div className="ov-full" />}
@@ -167,7 +309,12 @@ export default function Overlay() {
           <div
             className="ov-sel"
             style={{ left: sel.x, top: sel.y, width: sel.w, height: sel.h }}
-          />
+          >
+            {!busy &&
+              HANDLES.map((h) => (
+                <span key={h} className={`ov-handle ${h}`} aria-hidden />
+              ))}
+          </div>
           <div
             className="ov-badge"
             style={{
@@ -175,9 +322,21 @@ export default function Overlay() {
               top: badgeAbove ? sel.y - 32 : sel.y + sel.h + 10,
             }}
           >
-            {busy
-              ? "Wird aufgenommen …"
-              : `${Math.max(1, Math.round(sel.w * dpr))} × ${Math.max(1, Math.round(sel.h * dpr))} px`}
+            {busy ? (
+              "Wird aufgenommen …"
+            ) : (
+              <>
+                {px}
+                <button
+                  type="button"
+                  className="ov-accept"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={() => void confirm(sel)}
+                >
+                  Aufnehmen
+                </button>
+              </>
+            )}
           </div>
         </>
       )}
@@ -189,9 +348,18 @@ export default function Overlay() {
         </div>
       )}
 
-      {!error && (
+      {!error && !busy && (
         <div className="ov-hint">
-          Bereich aufziehen und loslassen zum Aufnehmen · <kbd>Esc</kbd> bricht ab
+          {sel ? (
+            <>
+              Innen ziehen = verschieben · Griffpunkte = Größe ·{" "}
+              <kbd>Doppelklick</kbd> oder <kbd>Enter</kbd> = aufnehmen
+            </>
+          ) : (
+            <>
+              Bereich aufziehen und loslassen zum Festlegen · <kbd>Esc</kbd> bricht ab
+            </>
+          )}
         </div>
       )}
     </div>
