@@ -54,12 +54,13 @@ jobs:
           node-version: 22
           cache: npm
 
-      # Tauri braucht auf Linux WebKitGTK, AppImage-/deb-Werkzeuge und rpm
+      # Tauri braucht auf Linux WebKitGTK; xcap (Bildschirmaufnahme) braucht
+      # PipeWire/XCB/Clang-Entwicklungspakete (siehe xcap-README)
       - name: Linux-Abhaengigkeiten installieren
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev rpm
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev rpm pkg-config libclang-dev libxcb1-dev libxrandr-dev libdbus-1-dev libpipewire-0.3-dev libwayland-dev libegl-dev
 
       - name: Abhaengigkeiten installieren
         run: npm ci

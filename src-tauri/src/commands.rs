@@ -643,6 +643,7 @@ const AUTOSTART_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run
 const AUTOSTART_NAME: &str = "LuxPic";
 
 /// reg.exe ohne Konsolenfenster ausführen (CREATE_NO_WINDOW).
+#[cfg(windows)]
 fn reg_run(args: &[&str]) -> Result<String, String> {
     use std::os::windows::process::CommandExt;
     use std::process::{Command, Stdio};
@@ -659,11 +660,17 @@ fn reg_run(args: &[&str]) -> Result<String, String> {
     Ok(text)
 }
 
+#[cfg(windows)]
 fn autostart_enabled() -> Result<bool, String> {
     let out = reg_run(&["query", AUTOSTART_KEY, "/v", AUTOSTART_NAME])?;
     Ok(out
         .lines()
         .any(|l| l.trim().starts_with(AUTOSTART_NAME) && l.contains("REG_SZ")))
+}
+
+#[cfg(not(windows))]
+fn autostart_enabled() -> Result<bool, String> {
+    Ok(false)
 }
 
 #[derive(Serialize)]
@@ -690,6 +697,11 @@ pub async fn autostart_status() -> Result<AutostartInfo, String> {
 /// startet (nur Tray + Hotkey).
 #[tauri::command]
 pub async fn set_autostart(enabled: bool) -> Result<bool, String> {
+    set_autostart_impl(enabled).await
+}
+
+#[cfg(windows)]
+async fn set_autostart_impl(enabled: bool) -> Result<bool, String> {
     if enabled {
         let exe = std::env::current_exe()
             .map_err(|e| format!("EXE-Pfad nicht ermittelbar: {e}"))?
@@ -711,4 +723,9 @@ pub async fn set_autostart(enabled: bool) -> Result<bool, String> {
         }
         Ok(false)
     }
+}
+
+#[cfg(not(windows))]
+async fn set_autostart_impl(_enabled: bool) -> Result<bool, String> {
+    Err("Autostart wird nur unter Windows unterstützt.".into())
 }
