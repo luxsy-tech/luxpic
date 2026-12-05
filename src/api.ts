@@ -1,0 +1,64 @@
+//! Typisierte Zugriffe auf die Rust-Kommandos.
+
+import { invoke } from "@tauri-apps/api/core";
+
+export interface CaptureResult {
+  width: number;
+  height: number;
+}
+
+export interface SaveTarget {
+  path: string;
+  format: string;
+}
+
+export interface OpenTarget {
+  path: string;
+  mime: string;
+}
+
+export interface RegionRequest {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  vw: number;
+  vh: number;
+}
+
+/** Verfügbares Update aus dem Feed. */
+export interface UpdateInfo {
+  version: string;
+  notes: string | null;
+  /** Das Paket wurde bereits heruntergeladen und signiert geprüft. */
+  downloaded: boolean;
+}
+
+export const api = {
+  newCapture: () => invoke<void>("new_capture"),
+  cancelCapture: () => invoke<void>("cancel_capture"),
+  captureRegion: (r: RegionRequest) => invoke<CaptureResult>("capture_region", { ...r }),
+  getCaptureB64: () => invoke<string>("get_capture_b64"),
+  copyImage: (b64: string) => invoke<void>("copy_image", { b64 }),
+  pickSavePath: (name: string) => invoke<SaveTarget | null>("pick_save_path", { name }),
+  write: (path: string, b64: string) => invoke<void>("write_file", { path, b64 }),
+  pickOpenPath: () => invoke<OpenTarget | null>("pick_open_path"),
+  readFileB64: (path: string) => invoke<string>("read_file_b64", { path }),
+  listMonitors: () => invoke<Array<{ x: number; y: number; width: number; height: number; name: string }>>(
+    "list_monitors",
+  ),
+  getSettings: () =>
+    invoke<{ hotkey: string; default: string; registered: boolean; version: string; update_url: string }>(
+      "get_settings",
+    ),
+  setHotkey: (accel: string) => invoke<string>("set_hotkey", { accel }),
+  setUpdateUrl: (value: string) => invoke<string>("set_update_url", { value }),
+  checkForUpdate: () => invoke<UpdateInfo | null>("check_for_update"),
+  installUpdate: () => invoke<void>("install_update"),
+  readClipboardImage: () =>
+    invoke<{ b64: string; width: number; height: number } | null>("read_clipboard_image"),
+  log: (message: string) =>
+    invoke<void>("log_message", { message }).catch(() => {
+      /* Logging ist optional */
+    }),
+};

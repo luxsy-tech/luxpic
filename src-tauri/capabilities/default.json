@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Grundberechtigungen für die LuxPic-Fenster (Editor und Auswahl-Overlay)",
+  "windows": ["main", "overlay"],
+  "permissions": ["core:default"]
+}

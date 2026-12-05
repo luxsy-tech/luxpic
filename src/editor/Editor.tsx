@@ -1,0 +1,1285 @@
+//! LuxPic-Editor: Canvas mit Annotations-Werkzeugen, History,
+//! Speichern/Kopieren und Anbindung an die Aufnahme über Rust.
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
+import { api, type CaptureResult, type UpdateInfo } from "../api";
+import type { Annotation, Doc, DocImage, HistoryTab, Rect, Snapshot, TextEditState, ToolId } from "../types";
+import { uid } from "../types";
+import {
+  annBounds,
+  clampRect,
+  drawScene,
+  hitTest,
+  intersects,
+  normRect,
+  resetBlurCache,
+  translate,
+} from "./render";
+import Toolbar, { type HistoryUi } from "./Toolbar";
+import SettingsDialog from "./Settings";
+import HotkeyChips from "../HotkeyChips";
+import { accelToDisplay } from "../hotkey";
+import { IconCamera, IconOpen } from "./Icons";
+
+const EMPTY_DOC: Doc = { image: null, crop: { x: 0, y: 0, w: 0, h: 0 }, annotations: [] };
+
+/** Maximale Anzahl Einträge im Screenshot-Verlauf. */
+const MAX_TABS = 12;
+
+function timeLabel(t: number): string {
+  return new Date(t).toLocaleTimeString("de-DE", {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
+}
+
+interface Pt {
+  x: number;
+  y: number;
+}
+
+interface DrawInter {
+  kind: "draw";
+  start: Pt;
+  points: number[];
+}
+interface CropInter {
+  kind: "crop";
+  start: Pt;
+}
+interface DragInter {
+  kind: "drag";
+  id: string;
+  start: Pt;
+  origin: Snapshot;
+  moved: boolean;
+}
+type Interact = DrawInter | CropInter | DragInter | null;
+
+interface Style {
+  color: string;
+  width: number;
+  size: number;
+  strength: number;
+}
+
+const TOOL_HINTS: Record<ToolId, string> = {
+  select: "Klicken: auswählen · Ziehen: verschieben · Entf/Rücktaste: löschen · Doppelklick: Text bearbeiten",
+  arrow: "Ziehen: Pfeil von Start zur Spitze",
+  pen: "Ziehen: freihand zeichnen",
+  line: "Ziehen: Linie zeichnen",
+  rect: "Ziehen: Rechteck zeichnen",
+  ellipse: "Ziehen: Ellipse zeichnen",
+  highlight: "Ziehen: Textbereich hervorheben",
+  text: "Klicken: Text einfügen",
+  marker: "Klicken: nummerierte Markierung setzen",
+  blur: "Ziehen: Bereich unscharf machen",
+  blackout: "Ziehen: Bereich schwärzen",
+  crop: "Ziehen: Ausschnitt wählen · Enter anwenden · Esc abbrechen",
+};
+
+const KEY_TOOLS: Record<string, ToolId> = {
+  v: "select",
+  a: "arrow",
+  p: "pen",
+  l: "line",
+  r: "rect",
+  o: "ellipse",
+  h: "highlight",
+  t: "text",
+  n: "marker",
+  b: "blur",
+  s: "blackout",
+  c: "crop",
+};
+
+const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(v, hi));
+
+export default function Editor() {
+  const [doc, setDoc] = useState<Doc>(EMPTY_DOC);
+  const [tool, setTool] = useState<ToolId>("arrow");
+  const [color, setColor] = useState("#ff3b30");
+  const [strokeWidth, setStrokeWidth] = useState(4);
+  const [fontSize, setFontSize] = useState(24);
+  const [blurStrength, setBlurStrength] = useState(16);
+  const [sel, setSel] = useState<string | null>(null);
+  const [draft, setDraft] = useState<Annotation | null>(null);
+  const [cropDraft, setCropDraft] = useState<Rect | null>(null);
+  const [textEdit, setTextEdit] = useState<TextEditState | null>(null);
+  const [hist, setHist] = useState({ past: 0, future: 0 });
+  const [toast, setToast] = useState<string | null>(null);
+  const [box, setBox] = useState({ w: 0, h: 0 });
+  const [hotkey, setHotkey] = useState("Ctrl+Shift+A");
+  const [hotkeyDefault, setHotkeyDefault] = useState("Ctrl+Shift+A");
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
+  const [tabs, setTabs] = useState<HistoryTab[]>([]);
+  const [tabIndex, setTabIndex] = useState(-1);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [combineDir, setCombineDir] = useState<"v" | "h">("v");
+
+  const containerRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const docRef = useRef(doc);
+  const pastRef = useRef<Snapshot[]>([]);
+  const futureRef = useRef<Snapshot[]>([]);
+  const interRef = useRef<Interact>(null);
+  const cancelTextRef = useRef(false);
+  const toastTimer = useRef<number | null>(null);
+  const tabsRef = useRef<HistoryTab[]>([]);
+  const tabIndexRef = useRef(-1);
+  const filmRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    docRef.current = doc;
+  }, [doc]);
+
+  // Aktuellen Hotkey aus Rust holen (ggf. gespeicherte Abweichung vom Standard)
+  useEffect(() => {
+    let dead = false;
+    api
+      .getSettings()
+      .then((s) => {
+        if (dead) return;
+        setHotkey(s.hotkey);
+        setHotkeyDefault(s.default);
+      })
+      .catch((e) => void api.log(`get_settings: ${String(e)}`));
+    return () => {
+      dead = true;
+    };
+  }, []);
+
+  /* ----------------------------- History ----------------------------- */
+
+  const snapshot = (d: Doc): Snapshot => ({
+    image: d.image,
+    crop: { ...d.crop },
+    annotations: d.annotations.slice(),
+  });
+
+  const syncHist = useCallback(() => {
+    setHist({ past: pastRef.current.length, future: futureRef.current.length });
+  }, []);
+
+  const record = useCallback(
+    (s: Snapshot) => {
+      pastRef.current.push(s);
+      if (pastRef.current.length > 250) pastRef.current.shift();
+      futureRef.current = [];
+      syncHist();
+    },
+    [syncHist],
+  );
+
+  const undo = useCallback(() => {
+    const s = pastRef.current.pop();
+    if (!s) return;
+    futureRef.current.push(snapshot(docRef.current));
+    setDoc((d) => ({ ...d, image: s.image, crop: s.crop, annotations: s.annotations }));
+    setSel(null);
+    setCropDraft(null);
+    syncHist();
+  }, [syncHist]);
+
+  const redo = useCallback(() => {
+    const s = futureRef.current.pop();
+    if (!s) return;
+    pastRef.current.push(snapshot(docRef.current));
+    setDoc((d) => ({ ...d, image: s.image, crop: s.crop, annotations: s.annotations }));
+    setSel(null);
+    setCropDraft(null);
+    syncHist();
+  }, [syncHist]);
+
+  /* ------------------------------ Toast ------------------------------ */
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    if (toastTimer.current) window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(null), 2800);
+  }, []);
+
+  // Auto-Update: kurze Zeit nach dem Start im Feed suchen (falls URL
+  // hinterlegt) und bei Fund den Einstellungs-Dialog mit Angebot öffnen.
+  useEffect(() => {
+    let dead = false;
+    const timer = window.setTimeout(() => {
+      api
+        .checkForUpdate()
+        .then((info) => {
+          if (dead || !info) return;
+          setUpdateInfo(info);
+          setSettingsOpen(true);
+          showToast(`Update verfügbar: Version ${info.version}`);
+        })
+        .catch((e) => void api.log(`update-check: ${String(e)}`));
+    }, 6000);
+    return () => {
+      dead = true;
+      window.clearTimeout(timer);
+    };
+  }, [showToast]);
+
+  /* --------------------------- Bild laden ---------------------------- */
+
+  /** Aktuellen Live-Zustand in seinen Verlaufs-Eintrag zurückschreiben. */
+  const flushCurrent = (list: HistoryTab[]): HistoryTab[] => {
+    const i = tabIndexRef.current;
+    if (i < 0 || i >= list.length || !docRef.current.image) return list;
+    const copy = [...list];
+    copy[i] = {
+      ...copy[i],
+      image: docRef.current.image,
+      crop: { ...docRef.current.crop },
+      annotations: docRef.current.annotations,
+      past: [...pastRef.current],
+      future: [...futureRef.current],
+    };
+    return copy;
+  };
+
+  const applyTabs = (all: HistoryTab[], index: number) => {
+    tabsRef.current = all;
+    setTabs(all);
+    tabIndexRef.current = index;
+    setTabIndex(index);
+  };
+
+  /** Neuen Eintrag anhängen (Capture oder geöffnetes Bild) und aktivieren. */
+  const addTab = (image: DocImage, w: number, h: number, label?: string) => {
+    const now = Date.now();
+    const entry: HistoryTab = {
+      id: uid(),
+      image,
+      crop: { x: 0, y: 0, w, h },
+      annotations: [],
+      past: [],
+      future: [],
+      label: label ?? timeLabel(now),
+      created: now,
+      checked: true,
+    };
+    let all = flushCurrent(tabsRef.current);
+    all = [...all, entry];
+    if (all.length > MAX_TABS) all = all.slice(all.length - MAX_TABS);
+    applyTabs(all, all.length - 1);
+    resetBlurCache();
+    setDoc({ image, crop: { ...entry.crop }, annotations: [] });
+    pastRef.current = [];
+    futureRef.current = [];
+    syncHist();
+    setSel(null);
+    setDraft(null);
+    setCropDraft(null);
+    setTextEdit(null);
+    setHistoryOpen(false);
+    setTool((t) => (t === "select" ? "arrow" : t));
+  };
+
+  /** Zwischen zwei Verlaufseinträgen wechseln (Annotationen/Undo bleiben erhalten). */
+  const switchTo = (id: string) => {
+    const list = tabsRef.current;
+    const i = list.findIndex((t) => t.id === id);
+    if (i < 0 || i === tabIndexRef.current) return;
+    const all = flushCurrent(list);
+    const t = all[i];
+    applyTabs(all, i);
+    resetBlurCache();
+    setDoc({ image: t.image, crop: { ...t.crop }, annotations: t.annotations });
+    pastRef.current = t.past;
+    futureRef.current = t.future;
+    syncHist();
+    setSel(null);
+    setDraft(null);
+    setCropDraft(null);
+    setTextEdit(null);
+  };
+
+  const goPrev = () => {
+    const i = tabIndexRef.current;
+    if (i > 0) switchTo(tabsRef.current[i - 1].id);
+  };
+
+  const goNext = () => {
+    const i = tabIndexRef.current;
+    if (i >= 0 && i < tabsRef.current.length - 1) switchTo(tabsRef.current[i + 1].id);
+  };
+
+  const toggleCheck = (id: string) => {
+    const all = tabsRef.current.map((t) => (t.id === id ? { ...t, checked: !t.checked } : t));
+    applyTabs(all, tabIndexRef.current);
+  };
+
+  const loadCapture = useCallback(
+    async (result?: CaptureResult) => {
+      try {
+        const b64 = await api.getCaptureB64();
+        const img = new Image();
+        img.onload = () => {
+          addTab(img, img.naturalWidth, img.naturalHeight);
+          showToast(`Screenshot geladen (${img.naturalWidth} × ${img.naturalHeight})`);
+        };
+        img.onerror = () => showToast("Screenshot konnte nicht geladen werden.");
+        img.src = `data:image/png;base64,${b64}`;
+      } catch (e) {
+        showToast(typeof e === "string" ? e : String(e));
+      }
+      void result;
+    },
+    [addTab, showToast],
+  );
+
+  // Rust meldet: Aufnahme fertig / Fehler
+  useEffect(() => {
+    let dead = false;
+    const unlisteners: Array<() => void> = [];
+    const reg = <T,>(evt: string, handler: (payload: T) => void) => {
+      listen<T>(evt, (e) => handler(e.payload))
+        .then((u) => {
+          if (dead) u();
+          else unlisteners.push(u);
+        })
+        .catch((e) => void api.log(`listen ${evt}: ${e}`));
+    };
+    reg<CaptureResult>("capture:ready", (p) => void loadCapture(p));
+    reg<string>("capture:error", (msg) => showToast(msg));
+    return () => {
+      dead = true;
+      unlisteners.forEach((u) => u());
+    };
+  }, [loadCapture, showToast]);
+
+  /* --------------------------- Fenstergröße -------------------------- */
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver((entries) => {
+      const r = entries[0].contentRect;
+      setBox({ w: r.width, h: r.height });
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const dpr = window.devicePixelRatio || 1;
+  const scale = (() => {
+    if (!doc.image || box.w <= 0 || box.h <= 0) return 1;
+    const fit = Math.min((box.w - 40) / doc.crop.w, (box.h - 40) / doc.crop.h);
+    return Math.max(0.02, Math.min(fit, 8));
+  })();
+
+  /* ---------------------------- Zeichnen ----------------------------- */
+
+  useEffect(() => {
+    const c = canvasRef.current;
+    if (!c) return;
+    const ctx = c.getContext("2d");
+    if (!ctx) return;
+    ctx.setTransform(scale * dpr, 0, 0, scale * dpr, 0, 0);
+    drawScene(ctx, doc, { selectedId: sel, draft, cropDraft });
+  }, [doc, sel, draft, cropDraft, scale, dpr]);
+
+  /* ------------------- Vorschau-Leiste (Thumbnails) ------------------ */
+
+  const renderThumbAt = (i: number) => {
+    const strip = filmRef.current;
+    if (!strip) return;
+    const t = tabsRef.current[i];
+    const c = strip.querySelectorAll("canvas")[i] as HTMLCanvasElement | undefined;
+    if (!t || !c) return;
+    const ctx = c.getContext("2d");
+    if (!ctx) return;
+    const d: Doc =
+      i === tabIndexRef.current
+        ? docRef.current
+        : { image: t.image, crop: t.crop, annotations: t.annotations };
+    if (!d.image || !d.crop.w || !d.crop.h) return;
+    ctx.fillStyle = "#0e0f13";
+    ctx.fillRect(0, 0, c.width, c.height);
+    const composed = composeDoc(d, false);
+    if (!composed) return;
+    const sc = Math.min(c.width / d.crop.w, c.height / d.crop.h);
+    const w = d.crop.w * sc;
+    const h = d.crop.h * sc;
+    ctx.drawImage(composed, (c.width - w) / 2, (c.height - h) / 2, w, h);
+  };
+
+  // Alle Vorschauen neu zeichnen, wenn sich der Verlauf ändert
+  useEffect(() => {
+    tabs.forEach((_, i) => renderThumbAt(i));
+  }, [tabs, tabIndex]);
+
+  // Aktuelle Vorschau bei Änderungen am Dokument aktualisieren
+  useEffect(() => {
+    renderThumbAt(tabIndexRef.current);
+  }, [doc]);
+
+  // Aktuelles Thumbnail in die Sicht scrollen
+  useEffect(() => {
+    const strip = filmRef.current;
+    if (!strip) return;
+    const el = strip.querySelectorAll(".thumb")[tabIndexRef.current] as HTMLElement | undefined;
+    el?.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "nearest" });
+  }, [tabIndex, tabs.length]);
+
+  /* --------------------------- Hilfen -------------------------------- */
+
+  const toDoc = (e: { clientX: number; clientY: number; currentTarget: HTMLCanvasElement }): Pt => {
+    const r = e.currentTarget.getBoundingClientRect();
+    const d = docRef.current;
+    return {
+      x: clamp((e.clientX - r.left) / scale, 0, d.crop.w),
+      y: clamp((e.clientY - r.top) / scale, 0, d.crop.h),
+    };
+  };
+
+  const styleNow = (): Style => ({
+    color,
+    width: strokeWidth,
+    size: fontSize,
+    strength: blurStrength,
+  });
+
+  const makeDraft = (t: ToolId, inter: DrawInter, p: Pt, s: Style): Annotation | null => {
+    switch (t) {
+      case "arrow":
+      case "line":
+        return {
+          id: "draft",
+          type: t,
+          x1: inter.start.x,
+          y1: inter.start.y,
+          x2: p.x,
+          y2: p.y,
+          color: s.color,
+          width: s.width,
+        };
+      case "pen":
+        return { id: "draft", type: "pen", points: [...inter.points], color: s.color, width: s.width };
+      case "rect":
+      case "ellipse":
+      case "highlight":
+      case "blackout": {
+        const r = normRect(inter.start.x, inter.start.y, p.x, p.y);
+        return { id: "draft", type: t, ...r, color: s.color, width: s.width };
+      }
+      case "blur": {
+        const r = normRect(inter.start.x, inter.start.y, p.x, p.y);
+        return { id: "draft", type: "blur", ...r, strength: s.strength };
+      }
+      default:
+        return null;
+    }
+  };
+
+  const pushPoint = (inter: DrawInter, p: Pt) => {
+    const pts = inter.points;
+    if (pts.length >= 2) {
+      const lx = pts[pts.length - 2];
+      const ly = pts[pts.length - 1];
+      if (Math.hypot(p.x - lx, p.y - ly) < 1.2) return;
+    }
+    inter.points.push(p.x, p.y);
+  };
+
+  const drawIsBigEnough = (t: ToolId, inter: DrawInter, p: Pt, a: Annotation | null): boolean => {
+    if (!a) return false;
+    switch (a.type) {
+      case "arrow":
+      case "line":
+        return Math.hypot(p.x - inter.start.x, p.y - inter.start.y) >= 4;
+      case "pen":
+        return inter.points.length >= 6;
+      case "rect":
+      case "ellipse":
+      case "highlight":
+      case "blackout":
+      case "blur":
+        return a.w >= 3 && a.h >= 3;
+      default:
+        return true;
+    }
+  };
+
+  const addAnn = (a: Annotation) => {
+    record(snapshot(docRef.current));
+    setDoc((prev) => ({ ...prev, annotations: [...prev.annotations, a] }));
+  };
+
+  const deleteSelected = () => {
+    const id = sel;
+    if (!id) return;
+    const d = docRef.current;
+    if (!d.annotations.some((a) => a.id === id)) {
+      setSel(null);
+      return;
+    }
+    record(snapshot(d));
+    setDoc((prev) => ({ ...prev, annotations: prev.annotations.filter((a) => a.id !== id) }));
+    setSel(null);
+  };
+
+  /* --------------------------- Texteingabe --------------------------- */
+
+  const beginTextEdit = (p: Pt, existingId: string | null) => {
+    const d = docRef.current;
+    const pre = snapshot(d);
+    let x = p.x;
+    let y = p.y;
+    let text = "";
+    let size = fontSize;
+    let col = color;
+
+    if (existingId) {
+      const a = d.annotations.find((v) => v.id === existingId);
+      if (a && a.type === "text") {
+        x = a.x;
+        y = a.y;
+        text = a.text;
+        size = a.size;
+        col = a.color;
+      }
+      setDoc((prev) => ({ ...prev, annotations: prev.annotations.filter((v) => v.id !== existingId) }));
+      setSel(null);
+    }
+
+    cancelTextRef.current = false;
+    setTextEdit({ x, y, text, color: col, size, editId: existingId, preDoc: pre });
+  };
+
+  const commitTextEdit = (finalText: string) => {
+    const te = textEdit;
+    setTextEdit(null);
+    if (!te) return;
+
+    if (finalText.trim() === "") {
+      if (te.editId) {
+        // Leeres Ergebnis → vorherigen Zustand wiederherstellen
+        setDoc((prev) => ({ ...prev, crop: te.preDoc.crop, annotations: te.preDoc.annotations }));
+      }
+      return;
+    }
+
+    const id = te.editId ?? uid();
+    record(te.preDoc);
+    setDoc((prev) => ({
+      ...prev,
+      annotations: [
+        ...prev.annotations.filter((a) => a.id !== te.editId),
+        { id, type: "text", x: te.x, y: te.y, text: finalText, color: te.color, size: te.size },
+      ],
+    }));
+    if (te.editId) setSel(id);
+  };
+
+  const cancelTextEdit = () => {
+    const te = textEdit;
+    setTextEdit(null);
+    if (te?.editId) {
+      setDoc((prev) => ({ ...prev, crop: te.preDoc.crop, annotations: te.preDoc.annotations }));
+    }
+  };
+
+  /* ---------------------------- Zuschneiden -------------------------- */
+
+  const applyCrop = () => {
+    const cd = cropDraft;
+    const d = docRef.current;
+    if (!cd || !d.image) return;
+    const c = d.crop;
+    const raw = clampRect(cd, { x: 0, y: 0, w: c.w, h: c.h });
+    // Ganzzahlige Pixelkoordinaten – Fließkommazahlen würden sich in
+    // Maßangaben und Canvas-Abmessungen fortpflanzen.
+    const rx = Math.min(Math.max(0, Math.round(raw.x)), Math.max(0, c.w - 1));
+    const ry = Math.min(Math.max(0, Math.round(raw.y)), Math.max(0, c.h - 1));
+    const r = {
+      x: rx,
+      y: ry,
+      w: Math.min(Math.max(1, Math.round(raw.x + raw.w) - rx), c.w - rx),
+      h: Math.min(Math.max(1, Math.round(raw.y + raw.h) - ry), c.h - ry),
+    };
+    setCropDraft(null);
+    if (r.w < 4 || r.h < 4) return;
+
+    const ctx = canvasRef.current?.getContext("2d") ?? null;
+    record(snapshot(d));
+    const kept = d.annotations
+      .map((a) => translate(a, -r.x, -r.y))
+      .filter((a) => !ctx || intersects(annBounds(ctx, a), { x: 0, y: 0, w: r.w, h: r.h }));
+    setDoc({
+      ...d,
+      crop: { x: c.x + r.x, y: c.y + r.y, w: r.w, h: r.h },
+      annotations: kept,
+    });
+    setSel(null);
+    resetBlurCache();
+    showToast(`Zugeschnitten: ${r.w} × ${r.h} px`);
+  };
+
+  /* -------------------------- Zeiger-Events -------------------------- */
+
+  const onPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const d = docRef.current;
+    if (!d.image || textEdit) return;
+    if (e.button !== 0) return;
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      /* z.B. synthetische Events ohne aktiven Pointer */
+    }
+    const p = toDoc(e);
+
+    if (tool === "select") {
+      const ctx = e.currentTarget.getContext("2d");
+      const hit = ctx ? hitTest(ctx, d, p.x, p.y, 9 / scale) : null;
+      if (hit) {
+        setSel(hit.id);
+        interRef.current = { kind: "drag", id: hit.id, start: p, origin: snapshot(d), moved: false };
+      } else {
+        setSel(null);
+        interRef.current = null;
+      }
+      return;
+    }
+
+    if (tool === "text") {
+      beginTextEdit(p, null);
+      return;
+    }
+    if (tool === "marker") {
+      const nums = d.annotations.filter((a) => a.type === "marker").map((a) => (a.type === "marker" ? a.n : 0));
+      const n = nums.length ? Math.max(...nums) + 1 : 1;
+      addAnn({ id: uid(), type: "marker", x: p.x, y: p.y, n, color, size: fontSize });
+      return;
+    }
+    if (tool === "crop") {
+      interRef.current = { kind: "crop", start: p };
+      setCropDraft(normRect(p.x, p.y, p.x, p.y));
+      return;
+    }
+
+    const inter: DrawInter = { kind: "draw", start: p, points: [p.x, p.y] };
+    interRef.current = inter;
+    setDraft(makeDraft(tool, inter, p, styleNow()));
+  };
+
+  const onPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const inter = interRef.current;
+    if (!inter || textEdit) return;
+    const p = toDoc(e);
+
+    if (inter.kind === "draw") {
+      if (tool === "pen") pushPoint(inter, p);
+      setDraft(makeDraft(tool, inter, p, styleNow()));
+    } else if (inter.kind === "crop") {
+      setCropDraft(normRect(inter.start.x, inter.start.y, p.x, p.y));
+    } else if (inter.kind === "drag") {
+      const dx = p.x - inter.start.x;
+      const dy = p.y - inter.start.y;
+      if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) inter.moved = true;
+      if (!inter.moved) return;
+      const id = inter.id;
+      const base = inter.origin.annotations;
+      setDoc((prev) => ({
+        ...prev,
+        annotations: base.map((a) => (a.id === id ? translate(a, dx, dy) : a)),
+      }));
+    }
+  };
+
+  const onPointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const inter = interRef.current;
+    interRef.current = null;
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      /* egal */
+    }
+    if (!inter || textEdit) return;
+    const p = toDoc(e);
+
+    if (inter.kind === "draw") {
+      if (tool === "pen") pushPoint(inter, p);
+      const a = makeDraft(tool, inter, p, styleNow());
+      setDraft(null);
+      if (drawIsBigEnough(tool, inter, p, a) && a) addAnn(a);
+      return;
+    }
+
+    if (inter.kind === "crop") {
+      setCropDraft(normRect(inter.start.x, inter.start.y, p.x, p.y));
+      return;
+    }
+
+    // drag
+    if (inter.moved) {
+      record(inter.origin);
+    }
+  };
+
+  const onDoubleClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    if (tool !== "select" || !docRef.current.image) return;
+    const p = toDoc(e);
+    const ctx = e.currentTarget.getContext("2d");
+    if (!ctx) return;
+    const a = hitTest(ctx, docRef.current, p.x, p.y, 9 / scale);
+    if (a && a.type === "text") beginTextEdit(p, a.id);
+  };
+
+  /* ---------------------------- Tastatur ----------------------------- */
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      // Einstellungs-Dialog hat eigene Tastaturlogik
+      if (settingsOpen) return;
+      const t = e.target as HTMLElement | null;
+      if (
+        t &&
+        (t.tagName === "TEXTAREA" || t.tagName === "INPUT" || t.tagName === "SELECT" || t.isContentEditable)
+      ) {
+        return;
+      }
+      // Verlauf: Alt + Pfeiltasten
+      if (e.altKey && e.key === "ArrowLeft") {
+        e.preventDefault();
+        goPrev();
+        return;
+      }
+      if (e.altKey && e.key === "ArrowRight") {
+        e.preventDefault();
+        goNext();
+        return;
+      }
+      const mod = e.ctrlKey || e.metaKey;
+
+      if (mod && !e.altKey && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        if (e.shiftKey) redo();
+        else undo();
+        return;
+      }
+      if (mod && !e.altKey && e.key.toLowerCase() === "y") {
+        e.preventDefault();
+        redo();
+        return;
+      }
+      if (mod && !e.altKey && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        void saveImage();
+        return;
+      }
+      if (mod && !e.altKey && e.key.toLowerCase() === "c") {
+        if (docRef.current.image) {
+          e.preventDefault();
+          void copyImage();
+        }
+        return;
+      }
+      if (mod && !e.altKey && e.key.toLowerCase() === "v") {
+        e.preventDefault();
+        void pasteFromClipboard(e.shiftKey);
+        return;
+      }
+      if (e.key === "Escape") {
+        if (cropDraft) setCropDraft(null);
+        else if (sel) setSel(null);
+        return;
+      }
+      if (e.key === "Enter") {
+        if (cropDraft) {
+          e.preventDefault();
+          applyCrop();
+        }
+        return;
+      }
+      if (e.key === "Delete" || e.key === "Backspace") {
+        if (sel) {
+          e.preventDefault();
+          deleteSelected();
+        }
+        return;
+      }
+      if (mod || e.altKey) return;
+      const nt = KEY_TOOLS[e.key.toLowerCase()];
+      if (nt) {
+        e.preventDefault();
+        selectTool(nt);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+
+  /* --------------------------- Aktionen ------------------------------ */
+
+  const selectTool = (t: ToolId) => {
+    setTool(t);
+    setDraft(null);
+    setCropDraft(null);
+    setTextEdit(null);
+    if (t === "highlight") setColor("#ffcc00");
+    if (t === "blackout") setColor("#000000");
+    if (t !== "select") setSel(null);
+  };
+
+  const changeColor = (c: string) => {
+    setColor(c);
+    const id = sel;
+    if (!id) return;
+    const d = docRef.current;
+    const a = d.annotations.find((v) => v.id === id);
+    if (!a || a.type === "blur" || a.type === "image") return;
+    record(snapshot(d));
+    setDoc((prev) => ({
+      ...prev,
+      annotations: prev.annotations.map((v) => (v.id === id ? { ...v, color: c } : v)),
+    }));
+  };
+
+  const changeStrokeWidth = (w: number) => {
+    setStrokeWidth(w);
+    const id = sel;
+    if (!id) return;
+    const d = docRef.current;
+    const a = d.annotations.find((v) => v.id === id);
+    if (!a || !["arrow", "line", "pen", "rect", "ellipse"].includes(a.type)) return;
+    record(snapshot(d));
+    setDoc((prev) => ({
+      ...prev,
+      annotations: prev.annotations.map((v) => (v.id === id ? { ...v, width: w } : v)),
+    }));
+  };
+
+  const changeFontSize = (n: number) => {
+    setFontSize(n);
+    const id = sel;
+    if (!id) return;
+    const d = docRef.current;
+    const a = d.annotations.find((v) => v.id === id);
+    if (!a || (a.type !== "text" && a.type !== "marker")) return;
+    record(snapshot(d));
+    setDoc((prev) => ({
+      ...prev,
+      annotations: prev.annotations.map((v) => (v.id === id ? { ...v, size: n } : v)),
+    }));
+  };
+
+  const newCapture = () => {
+    void api.newCapture().catch((e) => showToast(typeof e === "string" ? e : String(e)));
+  };
+
+  const openImage = async () => {
+    try {
+      const target = await api.pickOpenPath();
+      if (!target) return;
+      const b64 = await api.readFileB64(target.path);
+      const img = new Image();
+      img.onload = () => {
+        addTab(img, img.naturalWidth, img.naturalHeight);
+        showToast("Bild geöffnet");
+      };
+      img.onerror = () => showToast("Das Bild konnte nicht geladen werden.");
+      img.src = `data:${target.mime};base64,${b64}`;
+    } catch (e) {
+      showToast(typeof e === "string" ? e : String(e));
+    }
+  };
+
+  /** Ein Dokument (z. B. Verlaufseintrag) rendern – Basis + Annotationen. */
+  const composeDoc = (d: Doc, fillWhite: boolean): HTMLCanvasElement | null => {
+    if (!d.image) return null;
+    const c = document.createElement("canvas");
+    c.width = d.crop.w;
+    c.height = d.crop.h;
+    const ctx = c.getContext("2d");
+    if (!ctx) return null;
+    if (fillWhite) {
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, c.width, c.height);
+    }
+    drawScene(ctx, d, {});
+    return c;
+  };
+
+  const compose = (fillWhite: boolean) => composeDoc(docRef.current, fillWhite);
+
+  /** Ausgewählte Verlaufseintraege zu einem Bild zusammenfuehren. */
+  const combineSelected = () => {
+    const all = flushCurrent(tabsRef.current);
+    applyTabs(all, tabIndexRef.current);
+    const chosen = all.filter((t) => t.checked);
+    if (chosen.length < 2) return;
+
+    const parts: HTMLCanvasElement[] = [];
+    for (const t of chosen) {
+      const c = composeDoc({ image: t.image, crop: t.crop, annotations: t.annotations }, false);
+      if (c) parts.push(c);
+    }
+    if (parts.length < 2) return;
+
+    const vertical = combineDir === "v";
+    const W = vertical
+      ? Math.max(...parts.map((p) => p.width))
+      : parts.reduce((s, p) => s + p.width, 0);
+    const H = vertical
+      ? parts.reduce((s, p) => s + p.height, 0)
+      : Math.max(...parts.map((p) => p.height));
+
+    const out = document.createElement("canvas");
+    out.width = W;
+    out.height = H;
+    const ctx = out.getContext("2d");
+    if (!ctx) return;
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, W, H);
+    let x = 0;
+    let y = 0;
+    for (const p of parts) {
+      if (vertical) {
+        ctx.drawImage(p, Math.round((W - p.width) / 2), y);
+        y += p.height;
+      } else {
+        ctx.drawImage(p, x, Math.round((H - p.height) / 2));
+        x += p.width;
+      }
+    }
+
+    addTab(out, W, H, `Kombination (${parts.length})`);
+    showToast(`Kombination erstellt: ${W} × ${H} px aus ${parts.length} Screenshots`);
+  };
+
+  const toB64 = async (canvas: HTMLCanvasElement, type: string, quality?: number): Promise<string> => {
+    const blob = await new Promise<Blob | null>((res) => canvas.toBlob(res, type, quality));
+    if (!blob) throw new Error("Das Bild konnte nicht kodiert werden.");
+    const buf = new Uint8Array(await blob.arrayBuffer());
+    let binary = "";
+    const chunk = 0x8000;
+    for (let i = 0; i < buf.length; i += chunk) {
+      binary += String.fromCharCode(...buf.subarray(i, i + chunk));
+    }
+    return btoa(binary);
+  };
+
+  const copyImage = async () => {
+    try {
+      const c = compose(false);
+      if (!c) return;
+      const b64 = await toB64(c, "image/png");
+      await api.copyImage(b64);
+      showToast("In die Zwischenablage kopiert");
+    } catch (e) {
+      showToast(typeof e === "string" ? e : String(e));
+    }
+  };
+
+  /**
+   * Bild aus der Zwischenablage (Strg+V).
+   * - Mit offenem Bild: als verschiebbares Objekt zentriert einfügen
+   *   (ggf. automatisch verkleinert) – direkt anwählbar und ziehbar.
+   * - Strg+Shift+V oder kein Bild offen: als neuer Verlaufseintrag.
+   */
+  const pasteFromClipboard = async (asNew: boolean) => {
+    try {
+      const clip = await api.readClipboardImage();
+      if (!clip) {
+        showToast("Die Zwischenablage enthält kein Bild.");
+        return;
+      }
+      const img = new Image();
+      img.onload = () => {
+        const d = docRef.current;
+        if (!asNew && d.image) {
+          pasteAsObject(d, img);
+        } else {
+          addTab(img, img.naturalWidth, img.naturalHeight);
+          showToast(
+            `Aus der Zwischenablage eingefügt (${img.naturalWidth} × ${img.naturalHeight})`,
+          );
+        }
+      };
+      img.onerror = () =>
+        showToast("Das Bild aus der Zwischenablage konnte nicht geladen werden.");
+      img.src = `data:image/png;base64,${clip.b64}`;
+    } catch (e) {
+      showToast(typeof e === "string" ? e : String(e));
+    }
+  };
+
+  /**
+   * Clipboard-Bild als verschiebbares Objekt ins offene Bild einfügen:
+   * zentriert, maximal in Bildgröße skaliert, direkt ausgewählt.
+   */
+  const pasteAsObject = (d: Doc, clipImg: HTMLImageElement) => {
+    const s = Math.min(
+      1,
+      d.crop.w / clipImg.naturalWidth,
+      d.crop.h / clipImg.naturalHeight,
+    );
+    const w = Math.max(1, Math.round(clipImg.naturalWidth * s));
+    const h = Math.max(1, Math.round(clipImg.naturalHeight * s));
+    const x = Math.round((d.crop.w - w) / 2);
+    const y = Math.round((d.crop.h - h) / 2);
+
+    const id = uid();
+    record(snapshot(docRef.current));
+    setDoc((prev) => ({
+      ...prev,
+      annotations: [...prev.annotations, { id, type: "image", x, y, w, h, image: clipImg }],
+    }));
+    setTool("select");
+    setSel(id);
+    showToast(
+      s < 1
+        ? "Bild eingefügt (verkleinert) – jetzt mit der Maus verschieben"
+        : "Bild eingefügt – jetzt mit der Maus verschieben",
+    );
+  };
+
+  const defaultFileName = () => {
+    const d = new Date();
+    const p = (n: number) => String(n).padStart(2, "0");
+    return `LuxPic_${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(
+      d.getMinutes(),
+    )}${p(d.getSeconds())}.png`;
+  };
+
+  const saveImage = async () => {
+    try {
+      if (!docRef.current.image) return;
+      const target = await api.pickSavePath(defaultFileName());
+      if (!target) return;
+      const jpg = target.format === "jpg";
+      const c = compose(jpg);
+      if (!c) return;
+      const b64 = await toB64(c, jpg ? "image/jpeg" : "image/png", 0.92);
+      await api.write(target.path, b64);
+      const short = target.path.split(/[\\/]/).pop() ?? target.path;
+      showToast(`Gespeichert: ${short}`);
+    } catch (e) {
+      showToast(typeof e === "string" ? e : String(e));
+    }
+  };
+
+  /* ----------------------------- Render ------------------------------ */
+
+  const selAnn = doc.annotations.find((a) => a.id === sel) ?? null;
+  const selectedToolContext = (selAnn?.type ?? null) as ToolId | null;
+
+  const historyUi: HistoryUi = {
+    count: tabs.length,
+    index: Math.max(0, tabIndex),
+    open: historyOpen,
+    dir: combineDir,
+    items: tabs.map((t, i) => ({
+      id: t.id,
+      name: t.label,
+      sub: `${i === tabIndex ? doc.crop.w : t.crop.w} × ${
+        i === tabIndex ? doc.crop.h : t.crop.h
+      } px${i === tabIndex ? " · aktuell" : ""}`,
+      checked: t.checked,
+      current: i === tabIndex,
+    })),
+    combineCount: tabs.filter((t) => t.checked).length,
+    onPrev: goPrev,
+    onNext: goNext,
+    onToggleOpen: () => setHistoryOpen((o) => !o),
+    onClose: () => setHistoryOpen(false),
+    onSwitch: switchTo,
+    onCheck: toggleCheck,
+    onCombine: combineSelected,
+    onToggleDir: () => setCombineDir((d) => (d === "v" ? "h" : "v")),
+  };
+  const cursor =
+    tool === "select" ? "default" : tool === "text" ? "text" : tool === "marker" ? "crosshair" : "crosshair";
+  const canvasW = Math.max(1, Math.round(doc.crop.w * scale));
+  const canvasH = Math.max(1, Math.round(doc.crop.h * scale));
+
+  return (
+    <div className="editor">
+      <Toolbar
+        tool={tool}
+        onTool={selectTool}
+        color={color}
+        onColor={changeColor}
+        strokeWidth={strokeWidth}
+        onStrokeWidth={changeStrokeWidth}
+        fontSize={fontSize}
+        onFontSize={changeFontSize}
+        blurStrength={blurStrength}
+        onBlurStrength={setBlurStrength}
+        selectedToolContext={selectedToolContext}
+        hasImage={!!doc.image}
+        canUndo={hist.past > 0}
+        canRedo={hist.future > 0}
+        onUndo={undo}
+        onRedo={redo}
+        onCopy={() => void copyImage()}
+        onSave={() => void saveImage()}
+        onOpen={() => void openImage()}
+        onNew={newCapture}
+        cropPending={!!cropDraft}
+        onCropApply={applyCrop}
+        onCropCancel={() => setCropDraft(null)}
+        hotkeyDisplay={accelToDisplay(hotkey)}
+        onSettings={() => setSettingsOpen(true)}
+        history={historyUi}
+      />
+
+
+      <div className="content" ref={containerRef}>
+        {doc.image ? (
+          <div className="canvas-wrap" style={{ width: canvasW, height: canvasH }}>
+            <canvas
+              ref={canvasRef}
+              width={Math.max(1, Math.round(doc.crop.w * scale * dpr))}
+              height={Math.max(1, Math.round(doc.crop.h * scale * dpr))}
+              style={{ width: canvasW, height: canvasH, cursor }}
+              onPointerDown={onPointerDown}
+              onPointerMove={onPointerMove}
+              onPointerUp={onPointerUp}
+              onDoubleClick={onDoubleClick}
+            />
+            {textEdit && (
+              <textarea
+                className="text-editor"
+                autoFocus
+                spellCheck={false}
+                value={textEdit.text}
+                placeholder="Text eingeben …"
+                style={{
+                  left: textEdit.x * scale,
+                  top: textEdit.y * scale,
+                  fontSize: textEdit.size * scale,
+                  color: textEdit.color,
+                  width: `${(Math.max(4, ...textEdit.text.split("\n").map((l) => l.length)) * textEdit.size * 0.62 + 18) * scale}px`,
+                  minHeight: textEdit.size * 1.5 * scale,
+                }}
+                onChange={(e) => setTextEdit((t) => (t ? { ...t, text: e.target.value } : t))}
+                onBlur={(e) => {
+                  if (cancelTextRef.current) {
+                    cancelTextRef.current = false;
+                    cancelTextEdit();
+                  } else {
+                    commitTextEdit(e.currentTarget.value);
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") {
+                    e.preventDefault();
+                    cancelTextRef.current = true;
+                    e.currentTarget.blur();
+                  } else if (e.key === "Enter" && (e.shiftKey || e.ctrlKey || e.metaKey)) {
+                    e.preventDefault();
+                    e.currentTarget.blur();
+                  } else if (e.key === "Enter" && !e.shiftKey) {
+                    e.preventDefault();
+                    e.currentTarget.blur();
+                  }
+                  e.stopPropagation();
+                }}
+                onPointerDown={(e) => e.stopPropagation()}
+              />
+            )}
+          </div>
+        ) : (
+          <div className="empty">
+            <div className="empty-card">
+              <div className="logo">
+                Lux<span>Pic</span>
+              </div>
+              <p>Bildschirmbereich aufnehmen und direkt bearbeiten.</p>
+              <div className="empty-actions">
+                <button type="button" className="tbtn primary big" onClick={newCapture}>
+                  <IconCamera size={20} />
+                  <span>Screenshot aufnehmen</span>
+                  <HotkeyChips accel={hotkey} className="hotkeys" />
+                </button>
+                <button type="button" className="tbtn big" onClick={() => void openImage()}>
+                  <IconOpen size={20} />
+                  <span>Bild öffnen …</span>
+                </button>
+              </div>
+              <p className="hint">
+                Nach dem Schließen des Editors läuft LuxPic im Tray weiter – der Hotkey bleibt aktiv.
+              </p>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {tabs.length > 0 && (
+        <div className="filmstrip" ref={filmRef}>
+          {tabs.map((t, i) => (
+            <button
+              key={t.id}
+              type="button"
+              className={`thumb ${i === tabIndex ? "current" : ""}`}
+              onClick={() => switchTo(t.id)}
+              title={`${t.label} – ${i === tabIndex ? doc.crop.w : t.crop.w} × ${
+                i === tabIndex ? doc.crop.h : t.crop.h
+              } px`}
+            >
+              <canvas width={96} height={54} />
+              <span className="thumb-cap">{t.label}</span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      <footer className="statusbar">
+        <span className="status-tool">
+          {doc.image ? `${labelOf(tool)} · ${TOOL_HINTS[tool]}` : "Bereit"}
+        </span>
+        <span className="spacer" />
+        {doc.image && (
+          <>
+            <span>
+              {doc.crop.w} × {doc.crop.h} px
+            </span>
+            <span>{Math.round(scale * 100)} %</span>
+          </>
+        )}
+        <span className="hotkey-note">
+          <HotkeyChips accel={hotkey} className="chips" /> Neue Aufnahme
+        </span>
+      </footer>
+
+      {toast && <div className="toast">{toast}</div>}
+
+      <SettingsDialog
+        open={settingsOpen}
+        hotkey={hotkey}
+        defaultHotkey={hotkeyDefault}
+        initialUpdate={updateInfo}
+        onClose={() => setSettingsOpen(false)}
+        onSaved={(a) => {
+          setHotkey(a);
+          showToast(`Hotkey geändert: ${accelToDisplay(a)}`);
+        }}
+      />
+    </div>
+  );
+}
+
+const LABELS: Record<ToolId, string> = {
+  select: "Auswählen",
+  arrow: "Pfeil",
+  pen: "Freihand",
+  line: "Linie",
+  rect: "Rechteck",
+  ellipse: "Ellipse",
+  highlight: "Hervorheben",
+  text: "Text",
+  marker: "Nummerierung",
+  blur: "Unschärfe",
+  blackout: "Schwärzen",
+  crop: "Zuschneiden",
+};
+
+function labelOf(t: ToolId): string {
+  return LABELS[t] ?? t;
+}

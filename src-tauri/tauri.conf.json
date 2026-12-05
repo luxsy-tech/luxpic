@@ -1,0 +1,59 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "LuxPic",
+  "version": "0.1.0",
+  "identifier": "com.luxpic.desktop",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "LuxPic",
+        "width": 1120,
+        "height": 780,
+        "minWidth": 860,
+        "minHeight": 560,
+        "center": true,
+        "visible": true
+      },
+      {
+        "label": "overlay",
+        "title": "LuxPic – Aufnahme",
+        "width": 640,
+        "height": 480,
+        "visible": false,
+        "decorations": false,
+        "transparent": true,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "resizable": false,
+        "shadow": false
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEM3ODQ0MDVCQzAyNjQ3N0YKUldSL1J5YkFXMENFeDl4N3FDaUdwLy9wZm9ZRzduZnRvM0dOQUlEQ2JCUUw2YTh6eUw1SHlnaW0K",
+      "dangerousInsecureTransportProtocol": true
+    }
+  }
+}

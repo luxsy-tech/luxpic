@@ -1,0 +1,20 @@
+# Node
+node_modules/
+
+# Tauri / Rust
+src-tauri/target/
+src-tauri/gen/
+
+# WICHTIG: privater Update-Schluessel NIE ins Repo
+src-tauri/keys/
+
+# Build-Ausgaben
+dist/
+update-feed/
+
+# Editor & Betriebssystem
+.vscode/
+.idea/
+*.log
+.DS_Store
+Thumbs.db
