@@ -48,7 +48,13 @@ export default function SettingsDialog({
     total: number | null;
   }>({ phase: "loading", done: 0, total: null });
 
-  // Beim Öffnen: Update-URL und Version laden, Start-Check-Resultat übernehmen
+  const [autostart, setAutostart] = useState<{ enabled: boolean; path: string } | null>(null);
+  const [autostartBusy, setAutostartBusy] = useState(false);
+  const [autostartMsg, setAutostartMsg] = useState<string | null>(null);
+  const [autostartError, setAutostartError] = useState<string | null>(null);
+
+  // Beim Öffnen: Update-URL, Version und Autostart-Status laden,
+  // Start-Check-Resultat übernehmen
   useEffect(() => {
     if (!open) return;
     api
@@ -58,10 +64,37 @@ export default function SettingsDialog({
         setVersion(s.version);
       })
       .catch(() => undefined);
+    api
+      .autostartStatus()
+      .then(setAutostart)
+      .catch((e) => setAutostartError(typeof e === "string" ? e : String(e)));
     if (initialUpdate) {
       setUpdateStatus({ kind: "found", update: initialUpdate });
     }
   }, [open, initialUpdate]);
+
+  /** Autostart umschalten (Registry HKCU\...\Run, ohne Adminrechte). */
+  const toggleAutostart = () => {
+    if (!autostart || autostartBusy) return;
+    setAutostartBusy(true);
+    setAutostartMsg(null);
+    setAutostartError(null);
+    void (async () => {
+      try {
+        const enabled = await api.setAutostart(!autostart.enabled);
+        setAutostart({ ...autostart, enabled });
+        setAutostartMsg(
+          enabled
+            ? "Autostart aktiviert – LuxPic startet künftig ohne Fenster im Tray."
+            : "Autostart deaktiviert.",
+        );
+      } catch (e) {
+        setAutostartError(typeof e === "string" ? e : String(e));
+      } finally {
+        setAutostartBusy(false);
+      }
+    })();
+  };
 
   // Auto-Download beobachten: Fortschritt, fertig oder Fehler.
   // Events können auch vor dem Öffnen des Dialogs angekommen sein – die
@@ -374,6 +407,41 @@ export default function SettingsDialog({
             {updateStatus.msg}
           </p>
         )}
+
+        <hr className="settings-sep" />
+
+        <div className="settings-row">
+          <span className="settings-label">Autostart</span>
+          <div className="autostart-row">
+            <button
+              type="button"
+              className={`switch ${autostart?.enabled ? "on" : ""}`}
+              role="switch"
+              aria-checked={autostart?.enabled ?? false}
+              aria-label="Mit Windows starten"
+              disabled={!autostart || autostartBusy}
+              onClick={toggleAutostart}
+            >
+              <span className="knob" />
+            </button>
+            <span className="autostart-text">
+              {autostart?.enabled
+                ? "Mit Windows starten – ohne Fenster, nur Tray + Hotkey"
+                : "Mit Windows starten"}
+            </span>
+          </div>
+          {autostart?.enabled && (
+            <p className="autostart-path">
+              Startet: <code>{autostart.path}</code> --hidden
+            </p>
+          )}
+          {autostartMsg && <p className="update-none">{autostartMsg}</p>}
+          {autostartError && (
+            <p className="settings-error" role="alert">
+              {autostartError}
+            </p>
+          )}
+        </div>
 
         <p className="hint">
           LuxPic sucht beim Programmstart automatisch nach Updates und lädt

@@ -62,6 +62,22 @@ Jedes Screenshot landet automatisch im Verlauf der laufenden Sitzung:
 - In der Leiste bleiben maximal 12 Einträge (beim nächsten Capture wird der
   älteste verworfen – die Datei bleibt erhalten)
 
+## Autostart
+
+Unter **Einstellungen → Autostart** kann LuxPic bei der Windows-Anmeldung
+mitstarten:
+
+- Umschalter im Dialog – kein Adminrechte nötig (Registry-Schlüssel
+  `HKCU\...\CurrentVersion\Run`, Wert `LuxPic`)
+- Aktiviert startet LuxPic **ohne Fenster** im Hintergrund (nur Tray + Hotkey
+  `Entf` bzw. dein gesetzter Hotkey ist sofort bereit); das Fenster öffnet
+  sich wie gewohnt nach der ersten Aufnahme oder über das Tray-Symbol
+- Der registrierte Pfad zeigt auf die laufende EXE und wird beim erneuten
+  Aktualisieren aktualisiert (nach `npm run tauri build` also auf die
+  installierte Version umstellen, indem man den Schalter einmal aus- und
+  wieder einschaltet)
+- Deaktivieren = Schalter aus; der Eintrag wird komplett entfernt
+
 ## Auto-Update (GitHub Releases)
 
 LuxPic prüft beim Start automatisch GitHub Releases, lädt gefundene Updates

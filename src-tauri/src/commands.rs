@@ -636,3 +636,79 @@ pub async fn save_to_history(app: AppHandle, b64: String) -> Result<String, Stri
     std::fs::write(&path, bytes).map_err(b64_err)?;
     Ok(path.to_string_lossy().into_owned())
 }
+
+/* ------------------------------ Autostart ------------------------------ */
+
+const AUTOSTART_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+const AUTOSTART_NAME: &str = "LuxPic";
+
+/// reg.exe ohne Konsolenfenster ausführen (CREATE_NO_WINDOW).
+fn reg_run(args: &[&str]) -> Result<String, String> {
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+    let out = Command::new("reg")
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
+        .output()
+        .map_err(|e| format!("reg nicht ausführbar: {e}"))?;
+    let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
+    text.push_str(&String::from_utf8_lossy(&out.stderr));
+    Ok(text)
+}
+
+fn autostart_enabled() -> Result<bool, String> {
+    let out = reg_run(&["query", AUTOSTART_KEY, "/v", AUTOSTART_NAME])?;
+    Ok(out
+        .lines()
+        .any(|l| l.trim().starts_with(AUTOSTART_NAME) && l.contains("REG_SZ")))
+}
+
+#[derive(Serialize)]
+pub struct AutostartInfo {
+    pub enabled: bool,
+    pub path: String,
+}
+
+/// Ist der Autostart aktiv? (Pfad der angemeldeten EXE zum Anzeigen.)
+#[tauri::command]
+pub async fn autostart_status() -> Result<AutostartInfo, String> {
+    let exe = std::env::current_exe()
+        .map_err(|e| format!("EXE-Pfad nicht ermittelbar: {e}"))?
+        .to_string_lossy()
+        .into_owned();
+    Ok(AutostartInfo {
+        enabled: autostart_enabled()?,
+        path: exe,
+    })
+}
+
+/// Autostart aktivieren/deaktivieren (HKCU-Run-Schlüssel, kein Admin nötig).
+/// Aktiviert meldet die EXE mit "--hidden" an, damit LuxPic ohne Fenster
+/// startet (nur Tray + Hotkey).
+#[tauri::command]
+pub async fn set_autostart(enabled: bool) -> Result<bool, String> {
+    if enabled {
+        let exe = std::env::current_exe()
+            .map_err(|e| format!("EXE-Pfad nicht ermittelbar: {e}"))?
+            .to_string_lossy()
+            .into_owned();
+        let data = format!("\"{exe}\" --hidden");
+        let out = reg_run(&[
+            "add", AUTOSTART_KEY, "/v", AUTOSTART_NAME, "/t", "REG_SZ", "/d", &data, "/f",
+        ])?;
+        if !autostart_enabled()? {
+            return Err(format!("Autostart konnte nicht gesetzt werden: {out}"));
+        }
+        Ok(true)
+    } else {
+        let _ = reg_run(&["delete", AUTOSTART_KEY, "/v", AUTOSTART_NAME, "/f"]);
+        // Locale-unabhängig prüfen: wirklich weg?
+        if autostart_enabled()? {
+            return Err("Autostart konnte nicht entfernt werden.".into());
+        }
+        Ok(false)
+    }
+}

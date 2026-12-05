@@ -60,6 +60,9 @@ export const api = {
   listHistory: () =>
     invoke<Array<{ path: string; name: string; mtime: number }>>("list_history"),
   saveToHistory: (b64: string) => invoke<string>("save_to_history", { b64 }),
+  autostartStatus: () =>
+    invoke<{ enabled: boolean; path: string }>("autostart_status"),
+  setAutostart: (enabled: boolean) => invoke<boolean>("set_autostart", { enabled }),
   log: (message: string) =>
     invoke<void>("log_message", { message }).catch(() => {
       /* Logging ist optional */

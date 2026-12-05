@@ -303,6 +303,16 @@ pub fn run() {
                 eprintln!("[LuxPic] Tray konnte nicht erstellt werden: {e}");
             }
 
+            // Autostart (--hidden): Fenster bleibt im Tray (nur Hotkey aktiv).
+            // Regulärer Start: Editor wie gewohnt anzeigen.
+            if !std::env::args().any(|a| a == "--hidden") {
+                if let Some(win) = handle.get_webview_window("main") {
+                    let _ = win.show();
+                    let _ = win.unminimize();
+                    let _ = win.set_focus();
+                }
+            }
+
             // Hotkey: gespeicherte Einstellung zuerst, sonst Standard.
             let stored = load_settings(&handle);
             let mut candidates: Vec<&str> = vec![stored.hotkey.as_str(), DEFAULT_HOTKEY];
@@ -353,6 +363,8 @@ pub fn run() {
             commands::install_update,
             commands::list_history,
             commands::save_to_history,
+            commands::autostart_status,
+            commands::set_autostart,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

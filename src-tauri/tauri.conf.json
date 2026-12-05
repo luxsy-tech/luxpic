@@ -19,7 +19,7 @@
         "minWidth": 860,
         "minHeight": 560,
         "center": true,
-        "visible": true
+        "visible": false
       },
       {
         "label": "overlay",
