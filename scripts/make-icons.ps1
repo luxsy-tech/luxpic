@@ -2,10 +2,14 @@
 #   PNGs (diverse Groessen), icon.ico (Windows), icon.icns (macOS)
 #
 # Aufruf:  powershell -File scripts/make-icons.ps1
-# Benoetigt: Microsoft Edge (Rendern der SVG), .NET System.Drawing.
+#          powershell -File scripts/make-icons.ps1 -MasterPng pfad\zu\icon.png
+# Benoetigt: Microsoft Edge (nur beim Rendern der SVG), .NET System.Drawing.
+# Ohne -MasterPng wird src-tauri/icons/icon.svg gerendert; mit -MasterPng
+# wird dieses PNG verwendet (Ecken werden dann auf Rundquadrat beschnitten).
 param(
   [string]$Svg = "",
-  [string]$OutDir = ""
+  [string]$OutDir = "",
+  [string]$MasterPng = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -13,30 +17,67 @@ $root = Split-Path -Parent $PSScriptRoot
 if (-not $Svg) { $Svg = Join-Path $root "src-tauri\icons\icon.svg" }
 if (-not $OutDir) { $OutDir = Join-Path $root "src-tauri\icons" }
 
-$edge = @(
-  "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
-  "C:\Program Files\Microsoft\Edge\Application\msedge.exe"
-) | Where-Object { Test-Path $_ } | Select-Object -First 1
-if (-not $edge) { throw "Microsoft Edge nicht gefunden (benoetigt zum Rendern der SVG)." }
-
-# 1) SVG -> Master-PNG (1024x1024, transparente Ecken)
-$master = Join-Path $env:TEMP "luxpic-icon-master.png"
-$prof = Join-Path $env:TEMP "luxpic-edge-profile"
-if (Test-Path $master) { Remove-Item $master -Force }
-$svgUri = ([System.Uri]$Svg).AbsoluteUri
-$p = Start-Process -FilePath $edge -ArgumentList @(
-  "--headless", "--disable-gpu", "--hide-scrollbars",
-  "--user-data-dir=$prof",
-  "--default-background-color=00000000",
-  "--screenshot=$master",
-  "--window-size=1024,1024",
-  $svgUri
-) -Wait -PassThru -NoNewWindow
-if (-not (Test-Path $master)) { throw "Rendering fehlgeschlagen (kein PNG erzeugt)." }
-Write-Host "Master gerendert: $master"
+# Standard-Quelle: icon-source.png (fertiges Artwork), sonst SVG rendern
+if (-not $MasterPng) {
+  $candidate = Join-Path $OutDir "icon-source.png"
+  if (Test-Path $candidate) { $MasterPng = $candidate }
+}
 
 Add-Type -AssemblyName System.Drawing
-$masterBmp = [System.Drawing.Bitmap]::FromFile($master)
+
+if ($MasterPng) {
+  # Fertiges PNG als Quelle: quadratisch zuschneiden und Ecken runden
+  # (Rundquadrat-Radius wie Luxbox: 228/1024 ≈ 0,2227 der Kantenlaenge)
+  $src = [System.Drawing.Bitmap]::FromFile($MasterPng)
+  $w = $src.Width
+  $h = $src.Height
+  $side = [Math]::Min($w, $h)
+  $cropRect = New-Object System.Drawing.Rectangle(([int](($w - $side) / 2)), ([int](($h - $side) / 2)), $side, $side)
+  $sq = $src.Clone($cropRect, $src.PixelFormat)
+  $src.Dispose()
+
+  $radius = [int]($side * 0.2227)
+  $d = $radius * 2
+  $rounded = New-Object System.Drawing.Bitmap($side, $side)
+  $g = [System.Drawing.Graphics]::FromImage($rounded)
+  $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+  $g.CompositingMode = [System.Drawing.Drawing2D.CompositingMode]::SourceCopy
+  $path = New-Object System.Drawing.Drawing2D.GraphicsPath
+  $path.AddArc(0, 0, $d, $d, 180, 90)
+  $path.AddArc($side - $d, 0, $d, $d, 270, 90)
+  $path.AddArc($side - $d, $side - $d, $d, $d, 0, 90)
+  $path.AddArc(0, $side - $d, $d, $d, 90, 90)
+  $path.CloseFigure()
+  $g.SetClip($path)
+  $g.DrawImage($sq, 0, 0, $side, $side)
+  $g.Dispose()
+  $sq.Dispose()
+  $script:masterBmp = $rounded
+  Write-Host "Master-PNG uebernommen ($side x $side, Ecken gerundet)"
+} else {
+  $edge = @(
+    "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+    "C:\Program Files\Microsoft\Edge\Application\msedge.exe"
+  ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+  if (-not $edge) { throw "Microsoft Edge nicht gefunden (benoetigt zum Rendern der SVG)." }
+
+  # SVG -> Master-PNG (1024x1024, transparente Ecken)
+  $master = Join-Path $env:TEMP "luxpic-icon-master.png"
+  $prof = Join-Path $env:TEMP "luxpic-edge-profile"
+  if (Test-Path $master) { Remove-Item $master -Force }
+  $svgUri = ([System.Uri]$Svg).AbsoluteUri
+  $p = Start-Process -FilePath $edge -ArgumentList @(
+    "--headless", "--disable-gpu", "--hide-scrollbars",
+    "--user-data-dir=$prof",
+    "--default-background-color=00000000",
+    "--screenshot=$master",
+    "--window-size=1024,1024",
+    $svgUri
+  ) -Wait -PassThru -NoNewWindow
+  if (-not (Test-Path $master)) { throw "Rendering fehlgeschlagen (kein PNG erzeugt)." }
+  Write-Host "Master gerendert: $master"
+  $script:masterBmp = [System.Drawing.Bitmap]::FromFile($master)
+}
 
 function New-Resized([int]$size) {
   $bmp = New-Object System.Drawing.Bitmap($size, $size)

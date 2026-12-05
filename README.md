@@ -183,7 +183,7 @@ src-tauri/
   src/capture.rs        Monitor-Ermittlung und Bereichs-Aufnahme (xcap)
   src/commands.rs       IPC-Kommandos (speichern, kopieren, Dialoge …)
   tauri.conf.json       Fenster-Konfiguration (main + overlay)
-  icons/icon.svg        Icon-Quelle (Luxbox-Theme)
+  icons/icon-source.png  Icon-Quelle (Luxbox-Maskottchen + Auswahlrahmen)
 scripts/
   make-icons.ps1        Alle Icon-Dateien aus icon.svg erzeugen
   build-release.ps1     Signierten Release-Build + update-feed/ erzeugen
