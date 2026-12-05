@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { api, type CaptureResult, type UpdateInfo } from "../api";
-import type { Annotation, Doc, DocImage, HistoryTab, Rect, Snapshot, TextEditState, ToolId } from "../types";
+import type { Annotation, Crop, Doc, DocImage, HistoryTab, Rect, Snapshot, TextEditState, ToolId } from "../types";
 import { uid } from "../types";
 import {
   annBounds,
@@ -470,10 +470,39 @@ export default function Editor() {
 
   const toDoc = (e: { clientX: number; clientY: number; currentTarget: HTMLCanvasElement }): Pt => {
     const r = e.currentTarget.getBoundingClientRect();
-    const d = docRef.current;
+    // Roh – auch außerhalb der Fläche, damit frei verschoben werden kann
     return {
-      x: clamp((e.clientX - r.left) / scale, 0, d.crop.w),
-      y: clamp((e.clientY - r.top) / scale, 0, d.crop.h),
+      x: (e.clientX - r.left) / scale,
+      y: (e.clientY - r.top) / scale,
+    };
+  };
+
+  /** Auf die sichtbare Fläche begrenzen (für neue Zeichnungen/Klicks). */
+  const clampPt = (p: Pt): Pt => {
+    const d = docRef.current;
+    return { x: clamp(p.x, 0, d.crop.w), y: clamp(p.y, 0, d.crop.h) };
+  };
+
+  /**
+   * Muss das Dokument wachsen, damit die Box vollständig sichtbar wird?
+   * Rechts/unten wird das Fenster erweitert – der Bereich jenseits der
+   * Quellaufnahme bleibt transparent. Links/oben wandert der Ursprung,
+   * alle Annotationen werden um den Versatz mitgeschoben.
+   * Liefert null, wenn nichts zu wachsen ist.
+   */
+  const ensureVisible = (
+    box: Rect,
+  ): { shiftX: number; shiftY: number; crop: Crop } | null => {
+    const c = docRef.current.crop;
+    const gL = Math.max(0, Math.round(-box.x));
+    const gT = Math.max(0, Math.round(-box.y));
+    const gR = Math.max(0, Math.round(box.x + box.w - c.w));
+    const gB = Math.max(0, Math.round(box.y + box.h - c.h));
+    if (gL === 0 && gT === 0 && gR === 0 && gB === 0) return null;
+    return {
+      shiftX: gL,
+      shiftY: gT,
+      crop: { x: c.x - gL, y: c.y - gT, w: c.w + gL + gR, h: c.h + gT + gB },
     };
   };
 
@@ -708,13 +737,14 @@ export default function Editor() {
     }
 
     if (tool === "text") {
-      beginTextEdit(p, null);
+      beginTextEdit(clampPt(p), null);
       return;
     }
     if (tool === "marker") {
       const nums = d.annotations.filter((a) => a.type === "marker").map((a) => (a.type === "marker" ? a.n : 0));
       const n = nums.length ? Math.max(...nums) + 1 : 1;
-      addAnn({ id: uid(), type: "marker", x: p.x, y: p.y, n, color, size: fontSize });
+      const pc = clampPt(p);
+      addAnn({ id: uid(), type: "marker", x: pc.x, y: pc.y, n, color, size: fontSize });
       return;
     }
     if (tool === "crop") {
@@ -723,9 +753,10 @@ export default function Editor() {
       return;
     }
 
-    const inter: DrawInter = { kind: "draw", start: p, points: [p.x, p.y] };
+    const ps = clampPt(p);
+    const inter: DrawInter = { kind: "draw", start: ps, points: [ps.x, ps.y] };
     interRef.current = inter;
-    setDraft(makeDraft(tool, inter, p, styleNow()));
+    setDraft(makeDraft(tool, inter, ps, styleNow()));
   };
 
   const onPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -734,8 +765,9 @@ export default function Editor() {
     const p = toDoc(e);
 
     if (inter.kind === "draw") {
-      if (tool === "pen") pushPoint(inter, p);
-      setDraft(makeDraft(tool, inter, p, styleNow()));
+      const pc = clampPt(p);
+      if (tool === "pen") pushPoint(inter, pc);
+      setDraft(makeDraft(tool, inter, pc, styleNow()));
     } else if (inter.kind === "crop") {
       setCropDraft(normRect(inter.start.x, inter.start.y, p.x, p.y));
     } else if (inter.kind === "drag") {
@@ -745,9 +777,18 @@ export default function Editor() {
       if (!inter.moved) return;
       const id = inter.id;
       const base = inter.origin.annotations;
+      // Ziel-Box prüfen – Dokument wächst bei Bedarf (rechts/unten
+      // transparent, links/oben wandert der Ursprung mit)
+      const moved = base.map((a) => (a.id === id ? translate(a, dx, dy) : a));
+      const target = moved.find((a) => a.id === id);
+      const ctx = e.currentTarget.getContext("2d");
+      const grow = target && ctx ? ensureVisible(annBounds(ctx, target)) : null;
+      const sx = grow ? grow.shiftX : 0;
+      const sy = grow ? grow.shiftY : 0;
       setDoc((prev) => ({
         ...prev,
-        annotations: base.map((a) => (a.id === id ? translate(a, dx, dy) : a)),
+        crop: grow ? grow.crop : prev.crop,
+        annotations: moved.map((a) => (sx || sy ? translate(a, sx, sy) : a)),
       }));
     } else if (inter.kind === "resize") {
       const ctx = e.currentTarget.getContext("2d");
@@ -784,18 +825,24 @@ export default function Editor() {
       } else {
         return; // nicht skalierbar (isResizable sollte das ausschließen)
       }
-      if (
-        geom.x !== b0.x ||
-        geom.y !== b0.y ||
-        Math.abs(geom.w - b0.w) > 0.5 ||
-        Math.abs(geom.h - b0.h) > 0.5
-      ) {
+      // Ziel-Box prüfen – Dokument wächst bei Bedarf
+      const geom0 = { ...geom };
+      const grow = ensureVisible(geom);
+      const sx = grow ? grow.shiftX : 0;
+      const sy = grow ? grow.shiftY : 0;
+      geom.x += sx;
+      geom.y += sy;
+      if (sx !== 0 || sy !== 0 || geom0.x !== b0.x || geom0.y !== b0.y || Math.abs(geom0.w - b0.w) > 0.5 || Math.abs(geom0.h - b0.h) > 0.5) {
+        patched = { ...a0, ...geom };
         inter.moved = true;
         const id = inter.id;
         const base = inter.origin.annotations;
         setDoc((prev) => ({
           ...prev,
-          annotations: base.map((x) => (x.id === id ? patched : x)),
+          crop: grow ? grow.crop : prev.crop,
+          annotations: base.map((x) =>
+            x.id === id ? patched : sx || sy ? translate(x, sx, sy) : x,
+          ),
         }));
       }
     }

@@ -127,7 +127,7 @@ beliebigen eigenen Server.
 
 | Werkzeug | Taste | Beschreibung |
 | --- | --- | --- |
-| Auswählen | V | Klicken = auswählen, Ziehen = verschieben, **Griffpunkte = skalieren** (Bilder proportionsgetreu), Entf = löschen, Doppelklick = Text bearbeiten |
+| Auswählen | V | Klicken = auswählen, Ziehen = verschieben (auch über den Bildrand hinaus – das Bild wächst automatisch, neue Flächen sind transparent), **Griffpunkte = skalieren** (Bilder proportionsgetreu), Entf = löschen, Doppelklick = Text bearbeiten |
 | Pfeil | A | Pfeil von Start zur Spitze |
 | Freihand | P | Freihand zeichnen |
 | Linie | L | Gerade Linie |
@@ -152,6 +152,14 @@ Strg+Shift+V als neues Bild im Verlauf · Strg+S Speichern (PNG oder JPEG).
 Layer-Knöpte in der Toolbar deren **Reihenfolge** („Auswahl nach vorn /
 hinten") – so lässt sich bei überlappenden Objekten bestimmen, was oben
 liegt.
+
+**Freies Verschieben:** Objekte (auch eingefügte Bilder) lassen sich beliebig
+über den Bildrand hinausziehen bzw. dort hin skalieren. Das Dokument wächst
+dann automatisch: nach rechts/unten entsteht neuer Raum, der außerhalb der
+Originalaufnahme **transparent** bleibt (PNG behält die Transparenz, JPEG
+wird mit weißem Grund gefüllt); nach links/oben wandert der Ursprung des
+Bildes und alle Annotationen rücken mit. Einmaliges Strg+Z stellt den
+Zustand vorher wieder her.
 
 Farben, Linienstärken und Schriftgrößen wirken auch auf ein bereits
 ausgewähltes Objekt (im Werkzeug „Auswählen“).
