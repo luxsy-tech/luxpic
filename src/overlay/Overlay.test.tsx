@@ -8,6 +8,7 @@ import Overlay from "./Overlay";
 const m = vi.hoisted(() => ({
   captureRegion: vi.fn(async (_s: unknown) => undefined),
   captureScrollRegion: vi.fn(async (_s: unknown) => undefined),
+  finishScroll: vi.fn(async () => undefined),
   cancelCapture: vi.fn(async () => undefined),
   log: vi.fn(async () => undefined),
   listeners: {} as Record<string, Array<(p: unknown) => void>>,
@@ -24,6 +25,7 @@ vi.mock("../api", () => ({
   api: {
     captureRegion: m.captureRegion,
     captureScrollRegion: m.captureScrollRegion,
+    finishScroll: m.finishScroll,
     cancelCapture: m.cancelCapture,
     log: m.log,
   },
@@ -54,6 +56,7 @@ function style(el: HTMLElement) {
 beforeEach(() => {
   m.captureRegion.mockClear();
   m.captureScrollRegion.mockClear();
+  m.finishScroll.mockClear();
   m.cancelCapture.mockClear();
   m.log.mockClear();
 });
@@ -241,43 +244,44 @@ describe("Aufnahme-Overlay – Scrollbild", () => {
     );
 
     await waitFor(() =>
-      expect(m.captureScrollRegion).toHaveBeenCalledWith(
-        {
-          x: 120,
-          y: 130,
-          w: 300,
-          h: 200,
-          vw: window.innerWidth,
-          vh: window.innerHeight,
-        },
-        true, // manueller Modus
-      ),
+      expect(m.captureScrollRegion).toHaveBeenCalledWith({
+        x: 120,
+        y: 130,
+        w: 300,
+        h: 200,
+        vw: window.innerWidth,
+        vh: window.innerHeight,
+      }),
     );
     // Der normale Aufnehmen-Pfad darf NICHT mitlaufen
     expect(m.captureRegion).not.toHaveBeenCalled();
   });
 
-  it("Auto-Button startet die automatische Scroll-Aufnahme", async () => {
+  it("Enter stellt die laufende Scroll-Aufnahme fertig", async () => {
     render(<Overlay />);
     const root = document.querySelector(".ov-root")!;
     draw(root, 100, 100, 400, 300);
 
-    const auto = Array.from(document.querySelectorAll(".ov-scroll")).find(
-      (b) => b.textContent === "Auto",
-    )!;
-    fireEvent.click(auto);
+    fireEvent.click(document.querySelector(".ov-scroll")!);
+    // Hinweis zum Beenden ist eingeblendet
+    expect(document.querySelector(".ov-hint")!.textContent).toContain("Selbst scrollen");
 
-    expect(document.querySelector(".ov-badge")!.textContent).toContain(
-      "Auto-Scroll läuft",
-    );
+    fireEvent.keyDown(window, { key: "Enter" });
 
-    await waitFor(() =>
-      expect(m.captureScrollRegion).toHaveBeenCalledWith(
-        expect.objectContaining({ x: 100, y: 100, w: 300, h: 200 }),
-        false, // automatischer Modus
-      ),
-    );
+    await waitFor(() => expect(m.finishScroll).toHaveBeenCalled());
     expect(m.captureRegion).not.toHaveBeenCalled();
+  });
+
+  it("Esc verwirft die laufende Scroll-Aufnahme", async () => {
+    render(<Overlay />);
+    const root = document.querySelector(".ov-root")!;
+    draw(root, 100, 100, 400, 300);
+
+    fireEvent.click(document.querySelector(".ov-scroll")!);
+    fireEvent.keyDown(window, { key: "Escape" });
+
+    await waitFor(() => expect(m.cancelCapture).toHaveBeenCalled());
+    expect(m.finishScroll).not.toHaveBeenCalled();
   });
 
   it("Aufnehmen ruft NICHT die Scroll-Aufnahme", async () => {

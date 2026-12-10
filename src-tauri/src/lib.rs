@@ -31,10 +31,12 @@ pub struct LuxState {
     pub pending: Mutex<Option<PendingUpdate>>,
     /// Version, deren Download gerade läuft (verhindert Doppel-Downloads).
     pub downloading: Mutex<Option<String>>,
-    /// Läuft gerade eine Scroll-Aufnahme? (Hotkey bricht dann nur ab)
+    /// Läuft gerade eine Scroll-Aufnahme? (Hotkey meldet dann „fertig")
     pub scroll_active: AtomicBool,
-    /// Abbruch-Signal für die laufende Scroll-Aufnahme.
+    /// Abbruch-Signal für die laufende Scroll-Aufnahme (Esc → verwerfen).
     pub scroll_abort: AtomicBool,
+    /// Fertig-Signal für die laufende Scroll-Aufnahme (Enter/Hotkey).
+    pub scroll_finish: AtomicBool,
 }
 
 /// Ein im Hintergrund geladenes, signiertes Update.
@@ -303,6 +305,7 @@ pub fn run() {
             downloading: Mutex::new(None),
             scroll_active: AtomicBool::new(false),
             scroll_abort: AtomicBool::new(false),
+            scroll_finish: AtomicBool::new(false),
         })
         .setup(|app| {
             let handle = app.handle().clone();
@@ -356,6 +359,7 @@ pub fn run() {
             commands::cancel_capture,
             commands::capture_region,
             commands::capture_scroll_region,
+            commands::finish_scroll,
             commands::get_capture_b64,
             commands::copy_image,
             commands::pick_save_path,

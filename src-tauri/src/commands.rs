@@ -53,23 +53,32 @@ pub struct MonitorInfo {
 }
 
 /// Overlay über den virtuellen Bildschirm zeigen (vom Hotkey/Button aufgerufen).
-/// Läuft gerade eine Scroll-Aufnahme, bricht der Hotkey stattdessen nur ab.
+/// Läuft gerade eine Scroll-Aufnahme, meldet der Hotkey stattdessen „fertig"
+/// (das Ergebnis wird übernommen).
 #[tauri::command]
 pub async fn new_capture(app: AppHandle, state: State<'_, LuxState>) -> Result<(), String> {
     if state.scroll_active.load(std::sync::atomic::Ordering::SeqCst) {
-        state.scroll_abort.store(true, std::sync::atomic::Ordering::SeqCst);
-        eprintln!("[LuxPic] Hotkey: laufende Scroll-Aufnahme abgebrochen");
+        state.scroll_finish.store(true, std::sync::atomic::Ordering::SeqCst);
+        eprintln!("[LuxPic] Hotkey: Scroll-Aufnahme fertigstellen");
         return Ok(());
     }
     crate::start_capture(&app);
     Ok(())
 }
 
-/// Aufnahme abbrechen und Overlay verstecken.
+/// Aufnahme abbrechen und Overlay verstecken (Esc: Scroll-Aufnahme verwerfen).
 #[tauri::command]
 pub async fn cancel_capture(app: AppHandle, state: State<'_, LuxState>) -> Result<(), String> {
     state.scroll_abort.store(true, std::sync::atomic::Ordering::SeqCst);
     crate::hide_overlay(&app);
+    Ok(())
+}
+
+/// Laufende Scroll-Aufnahme fertigstellen (Enter) – das Ergebnis wird
+/// bis hierhin übernommen und im Editor geöffnet.
+#[tauri::command]
+pub async fn finish_scroll(state: State<'_, LuxState>) -> Result<(), String> {
+    state.scroll_finish.store(true, std::sync::atomic::Ordering::SeqCst);
     Ok(())
 }
 
@@ -156,19 +165,11 @@ pub async fn capture_region(
     Ok(result)
 }
 
-/// Radschritte pro Scroll-Schritt (2 Noten ~ 100-200 px, je nach App).
-const SCROLL_NOTCHES: i32 = 2;
-/// Wartezeit nach dem Scrollen bis zum nächsten Foto (Animation/Render).
-const SCROLL_SETTLE_MS: u64 = 400;
-
-/// Scroll-Aufnahme: den markierten Bereich mehrfach fotografieren und zu
-/// EINEM langen Screenshot zusammensetzen. Zwei Modi:
-/// - `manual == true`: Der Nutzer scrollt selbst; alle `TICK_MS` wird
-///   fotografiert und bei Inhaltänderung angehängt. Endet automatisch,
-///   wenn der Inhalt ~6 s unverändert bleibt (bzw. nach Abbruch über den
-///   Hotkey, Schritt-/Höhebegrenzung).
-/// - `manual == false`: LuxPic scrollt automatisch (Mausrad an der
-///   Bereichsmitte), bis der Inhalt stillsteht.
+/// Scroll-Aufnahme (manuell): Der Nutzer scrollt selbst über den markierten
+/// Bereich; alle `TICK_MS` wird fotografiert und bei Inhaltänderung
+/// angehängt. Das Overlay bleibt dabei sichtbar (die Region ist im Foto
+/// sauber, da der Rahmen außen liegt), die Maus geht hindurch.
+/// Beenden: Enter/Hotkey („fertig") oder Esc („verwerfen").
 /// Siehe `scroll_capture` für Stitching und Offset-Suche.
 #[tauri::command]
 pub async fn capture_scroll_region(
@@ -180,7 +181,6 @@ pub async fn capture_scroll_region(
     h: f64,
     vw: f64,
     vh: f64,
-    manual: bool,
 ) -> Result<CaptureResult, String> {
     let info = state
         .overlay
@@ -205,30 +205,35 @@ pub async fn capture_scroll_region(
     aw = aw.min((info.x as i64 + info.w as i64 - ax as i64).max(1) as u32);
     ah = ah.min((info.y as i64 + info.h as i64 - ay as i64).max(1) as u32);
 
-    // Abbruchmöglichkeit vorbereiten (Hotkey/Esc setzen das Flag)
+    // Status-Flags zurücksetzen (Hotkey = fertig, Esc = verwerfen)
     state.scroll_abort.store(false, std::sync::atomic::Ordering::SeqCst);
+    state.scroll_finish.store(false, std::sync::atomic::Ordering::SeqCst);
     state.scroll_active.store(true, std::sync::atomic::Ordering::SeqCst);
 
-    // Eigenes Overlay verstecken: sonst wäre der Abdunkler mit im Bild.
-    crate::hide_overlay(&app);
-    tokio::time::sleep(std::time::Duration::from_millis(90)).await;
+    // Overlay bleibt sichtbar (der Nutzer sieht die Region weiterhin);
+    // die Maus geht hindurch, damit er darüber scrollen kann.
+    if let Some(win) = app.get_webview_window("overlay") {
+        let _ = win.set_ignore_cursor_events(true);
+    }
 
-    let outcome = if manual {
-        manual_scroll_loop(&state, ax, ay, aw, ah).await
-    } else {
-        auto_scroll_loop(&state, ax, ay, aw, ah).await
-    };
+    let outcome = manual_scroll_loop(&state, ax, ay, aw, ah).await;
 
     state.scroll_active.store(false, std::sync::atomic::Ordering::SeqCst);
+    if let Some(win) = app.get_webview_window("overlay") {
+        let _ = win.set_ignore_cursor_events(false);
+    }
 
     let (img, steps) = match outcome {
         Ok(v) => v,
         Err(e) => {
-            // Fehler/Abbruch: Overlay wieder zeigen, damit erneut gewählt werden kann.
+            // Abbruch (Esc): Auswahl wieder freigeben.
             crate::show_overlay_window(&app);
             return Err(e);
         }
     };
+
+    // Fertig: Overlay weg, Editor auf.
+    crate::hide_overlay(&app);
 
     eprintln!(
         "[LuxPic] Scroll-Aufnahme fertig: {steps} Schritt(e), {}x{} px",
@@ -268,75 +273,11 @@ pub async fn capture_scroll_region(
     Ok(result)
 }
 
-/// Automatische Schleife: Foto → scrollen → Foto → Stitching, bis der
-/// Inhalt stillsteht oder die Grenzen (Schritte/Höhe) erreicht sind.
-async fn auto_scroll_loop(
-    state: &State<'_, LuxState>,
-    ax: i32,
-    ay: i32,
-    aw: u32,
-    ah: u32,
-) -> Result<(image::RgbaImage, u32), String> {
-    use std::sync::atomic::Ordering;
-
-    let aborted = || state.scroll_abort.load(Ordering::SeqCst);
-
-    let mut acc = match capture::capture_region_abs(ax, ay, aw, ah) {
-        Ok(img) => img,
-        Err(e) => return Err(e),
-    };
-    let mut prev = acc.clone();
-    let mut total: u32 = 0; // kumulierter Bildschirm-Scroll in Pixeln
-    let mut steps: u32 = 0;
-
-    // Maus in die Mitte des Bereichs (globale Bildschirmkoordinaten)
-    let cx = ax + (aw as i32) / 2;
-    let cy = ay + (ah as i32) / 2;
-
-    while steps < scroll_capture::MAX_STEPS && acc.height() < scroll_capture::MAX_TOTAL_H {
-        if aborted() {
-            return Err("Aufnahme abgebrochen.".into());
-        }
-
-        scroll_capture::scroll_wheel(cx, cy, SCROLL_NOTCHES)?;
-        tokio::time::sleep(std::time::Duration::from_millis(SCROLL_SETTLE_MS)).await;
-
-        if aborted() {
-            return Err("Aufnahme abgebrochen.".into());
-        }
-
-        let next = match capture::capture_region_abs(ax, ay, aw, ah) {
-            Ok(img) => img,
-            Err(e) => return Err(e),
-        };
-
-        // Inhalt steht still (Ende erreicht) → nächstes Foto verwerfen
-        if scroll_capture::is_still(&prev, &next) {
-            break;
-        }
-
-        let (s, err) = scroll_capture::find_scroll_offset(&prev, &next);
-        if err > scroll_capture::MATCH_MAX_ERR {
-            // Kein sauberer Anschluss (Inhalt komplett anders) → aufhören,
-            // statt ein lückenhaftes Bild zu erzeugen.
-            eprintln!("[LuxPic] Scroll-Aufnahme: Anschluss unsicher (err={err:.1})");
-            break;
-        }
-
-        total += s;
-        let skip = acc.height().saturating_sub(total);
-        acc = scroll_capture::append_scrolled(&acc, &next, skip);
-        prev = next;
-        steps += 1;
-    }
-
-    Ok((acc, steps))
-}
-
-/// Manuelle Schleife: Der Nutzer scrollt selbst; alle `TICK_MS` wird
-/// fotografiert und bei Inhaltänderung angehängt. Endet automatisch nach
-/// `IDLE_TICKS` unveränderten Takten (~6 s – der Nutzer ist fertig),
-/// bei Abbruch (Hotkey), bei Schritt-/Höhebegrenzung oder nach `MAX_TICKS`.
+/// Manuelle Schleife: Der Nutzer scrollt selbst über den sichtbaren
+/// Bereich; alle `TICK_MS` wird fotografiert und bei Inhaltänderung
+/// angehängt. Läuft, bis Enter/Hotkey „fertig" meldet (`scroll_finish`),
+/// bis Esc verwirft (`scroll_abort`) oder bis eine Grenze erreicht ist
+/// (Schritte/Höhe; `MAX_TICKS` nur als Notbremse).
 async fn manual_scroll_loop(
     state: &State<'_, LuxState>,
     ax: i32,
@@ -347,29 +288,29 @@ async fn manual_scroll_loop(
     use std::sync::atomic::Ordering;
 
     const TICK_MS: u64 = 350;
-    const IDLE_TICKS: u32 = 18; // ~6 s ohne Änderung → fertig
-    const MAX_TICKS: u32 = 514; // ~3 min Gesamtdauer
+    /// Notbremse gegen ein Vergessen des Endes (~12 min).
+    const MAX_TICKS: u32 = 2000;
 
     let aborted = || state.scroll_abort.load(Ordering::SeqCst);
+    let finished = || state.scroll_finish.load(Ordering::SeqCst);
     let shot = || capture::capture_region_abs(ax, ay, aw, ah);
 
     let mut acc = shot()?;
     let mut prev = acc.clone();
     let mut total: u32 = 0;
     let mut steps: u32 = 0;
-    let mut idle: u32 = 0;
     let mut ticks: u32 = 0;
 
     while ticks < MAX_TICKS
         && steps < scroll_capture::MAX_STEPS
         && acc.height() < scroll_capture::MAX_TOTAL_H
     {
-        if aborted() {
-            return Err("Aufnahme abgebrochen.".into());
-        }
         tokio::time::sleep(std::time::Duration::from_millis(TICK_MS)).await;
         if aborted() {
             return Err("Aufnahme abgebrochen.".into());
+        }
+        if finished() {
+            break; // Enter/Hotkey → Ergebnis fertigstellen
         }
         ticks += 1;
 
@@ -378,15 +319,10 @@ async fn manual_scroll_loop(
             Err(e) => return Err(e),
         };
 
-        // Inhalt unverändert – der Nutzer scrollt (noch) nicht
+        // Inhalt unverändert – der Nutzer scrollt gerade nicht: weiterwarten
         if scroll_capture::is_still(&prev, &next) {
-            idle += 1;
-            if idle >= IDLE_TICKS {
-                break; // fertig: seit ~6 s kein Fortschritt mehr
-            }
             continue;
         }
-        idle = 0;
 
         let (s, err) = scroll_capture::find_scroll_offset(&prev, &next);
         if err > scroll_capture::MATCH_MAX_ERR {

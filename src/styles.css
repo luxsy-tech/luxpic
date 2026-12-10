@@ -424,6 +424,15 @@ input[type="color"] {
   pointer-events: none;
 }
 
+/* Waehrend der Scroll-Aufnahme bleibt der Bereich sichtbar, der Rahmen
+   liegt jedoch AUSSERHALB der Region, damit jedes Foto sauber bleibt. */
+.ov-root.scrolling .ov-sel {
+  border-color: transparent;
+  box-shadow:
+    0 0 0 1.5px #ffffff,
+    0 0 0 100vmax rgba(0, 0, 0, 0.45);
+}
+
 .ov-badge {
   position: absolute;
   transform: translateX(-50%);

@@ -17,14 +17,14 @@ Bildschirmbereich per Tastenkombination aufnehmen und direkt im Editor bearbeite
      fotografiert, **während du selbst scrollst** – die Bilder werden zu
      **einem langen Screenshot** zusammengesetzt (z.B. ganze Chats, Artikel
      oder Dialoge, die nicht auf einen Bildschirm passen). Ablauf: Bereich
-     aufziehen → „Scrollbild" → die Aufnahme startet, du scrollst ganz normal
-     mit dem Mausrad über der Region → sobald ~6 Sekunden nichts mehr
-     passiert, wird automatisch fertiggestellt und der Editor öffnet sich
-     mit dem langen Bild. **Hotkey** bricht ab und verwirft.
-   - **„Auto"**: Dasselbe, aber LuxPic scrollt selbst (Mausrad an der
-     Bereichsmitte), bis der Inhalt nicht weiter scrollt.
-   - Grenzen: 40 Schritte bzw. 30.000 px Höhe. Liegt kein scrollbarer Inhalt
-     unter der Region, entsteht automatisch ein normales Einzelfoto.
+     aufziehen → „Scrollbild" → die Aufnahme startet; **der Bereich bleibt
+     dabei sichtbar** (Rahmen und Abdunklung), deine Maus geht hindurch und
+     du scrollst ganz normal weiter. **Beenden tust du selbst:**
+     **Enter** oder nochmal **Hotkey** = Ergebnis übernehmen und im Editor
+     öffnen, **Esc** = verwerfen. Die Aufnahme läuft unbegrenzt weiter, bis
+     du sie beendest (Sicherheitsgrenzen: 600 Schritte bzw. 30.000 px
+     Höhe). Liegt kein scrollbarer Inhalt unter der Region, entsteht – wenn
+     du sofort beendest – ein normales Einzelfoto.
 3. Der Editor öffnet sich automatisch mit dem Screenshot.
 
 Zusätzlich startbar über den Button **„Neue Aufnahme“** im Editor oder das

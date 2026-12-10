@@ -10,8 +10,9 @@
 
 use image::RgbaImage;
 
-/// Maximale Anzahl Scroll-Schritte.
-pub const MAX_STEPS: u32 = 40;
+/// Maximale Anzahl Scroll-Schritte (Begrenzung; die Gesamthöhe begrenzt
+/// ohnehin stärker).
+pub const MAX_STEPS: u32 = 600;
 /// Maximale Scrollweite pro Schritt in Pixeln (Suchbereich).
 pub const MAX_SCROLL_PX: u32 = 1200;
 /// Mindest-Scrollweite – kleinere Versätze sind Rauschen (1 px ist bei
@@ -131,49 +132,6 @@ pub fn append_scrolled(acc: &RgbaImage, next: &RgbaImage, skip: u32) -> RgbaImag
         keep,
     );
     RgbaImage::from_raw(w, h_out, buf).expect("Buffer passt zur Größe")
-}
-
-/// Maus in (cx,cy) positionieren und `notches` Radschritte senden (Windows).
-///
-/// Das Wheel wird ZWEIFACH ausgelöst, damit es in jedem Fall am Ziel ankommt:
-/// 1. per `PostMessage(WM_MOUSEWHEEL)` direkt an das Fenster unter der Maus –
-///    unabhängig davon, welches Fenster gerade den Fokus hat (sonst scrollt
-///    das fokussierte Fenster, nicht der markierte Bereich), und
-/// 2. als echtes Wheel-Input über `mouse_event` (fängt Fokus-Faelle ab).
-/// Die tatsächliche Scrollweite wird anschließend aus den Bildern gemessen;
-/// ein Doppel-Scroll ist damit unkritisch.
-#[cfg(windows)]
-pub fn scroll_wheel(cx: i32, cy: i32, notches: i32) -> Result<(), String> {
-    use windows_sys::Win32::Foundation::POINT;
-    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{mouse_event, MOUSEEVENTF_WHEEL};
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GetAncestor, PostMessageW, SetCursorPos, WindowFromPoint, GA_ROOT, WM_MOUSEWHEEL,
-    };
-    let delta = notches * 120; // WHEEL_DELTA = 120 je Notch
-    unsafe {
-        if SetCursorPos(cx, cy) == 0 {
-            return Err("Mauszeiger konnte nicht positioniert werden.".into());
-        }
-
-        // 1) Wheel direkt ans Fenster unter dem Zeiger posten (fokusunabhaengig)
-        let hit = WindowFromPoint(POINT { x: cx, y: cy });
-        if !hit.is_null() {
-            let root = GetAncestor(hit, GA_ROOT);
-            let target = if root.is_null() { hit } else { root };
-            // wParam: Wheel-Distanz im High-Word, lParam: Mausposition (Screen)
-            let lparam = (((cy as u32) << 16) | ((cx as u32) & 0xFFFF)) as isize;
-            PostMessageW(target, WM_MOUSEWHEEL, (delta as usize) << 16, lparam);
-        }
-
-        // 2) Zusätzlich echtes Wheel-Input
-        mouse_event(MOUSEEVENTF_WHEEL, 0, 0, delta as i32, 0);
-    }
-    Ok(())
-}
-
-#[cfg(not(windows))]
-pub fn scroll_wheel(_cx: i32, _cy: i32, _notches: i32) -> Result<(), String> {
-    Err("Die Scroll-Aufnahme wird nur unter Windows unterstützt.".into())
 }
 
 #[cfg(test)]

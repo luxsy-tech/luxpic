@@ -121,13 +121,13 @@ function applyMove(o: Sel, start: Pt, p: Pt): Sel {
 
 export default function Overlay() {
   const [sel, setSel] = useState<Sel | null>(null);
-  const [busy, setBusy] = useState<null | "single" | "scroll" | "auto">(null);
+  const [busy, setBusy] = useState<null | "single" | "scroll">(null);
   const [error, setError] = useState<string | null>(null);
   const dragRef = useRef<Drag | null>(null);
   const selRef = useRef<Sel | null>(null);
   selRef.current = sel;
-  const busyRef = useRef(false);
-  busyRef.current = busy !== null;
+  const busyRef = useRef<null | "single" | "scroll">(null);
+  busyRef.current = busy;
 
   // Neues Aufnahme-Event: Auswahl zurücksetzen
   useEffect(() => {
@@ -157,7 +157,7 @@ export default function Overlay() {
     void api.cancelCapture().catch(() => undefined);
   }, []);
 
-  const run = useCallback(async (s: Sel, mode: "single" | "scroll" | "auto") => {
+  const run = useCallback(async (s: Sel, mode: "single" | "scroll") => {
     if (busyRef.current) return;
     setBusy(mode);
     setError(null);
@@ -173,8 +173,7 @@ export default function Overlay() {
       if (mode === "single") {
         await api.captureRegion(req);
       } else {
-        // "scroll" = manueller Modus (Nutzer scrollt selbst), "auto" = automatisch
-        await api.captureScrollRegion(req, mode === "scroll");
+        await api.captureScrollRegion(req);
       }
       // Rust versteckt das Overlay bei Erfolg selbst.
       setSel(null);
@@ -189,15 +188,21 @@ export default function Overlay() {
 
   const confirm = useCallback((s: Sel) => run(s, "single"), [run]);
 
-  // Esc → abbrechen, Enter → Auswahl aufnehmen
+  // Esc → abbrechen/verwerfen, Enter → aufnehmen bzw. Scroll-Aufnahme fertig
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
         cancel();
-      } else if (e.key === "Enter" && !busyRef.current && selRef.current) {
-        e.preventDefault();
-        void confirm(selRef.current);
+      } else if (e.key === "Enter") {
+        if (busyRef.current === "scroll") {
+          // Laufende Scroll-Aufnahme fertigstellen (Ergebnis übernehmen)
+          e.preventDefault();
+          void api.finishScroll().catch(() => undefined);
+        } else if (!busyRef.current && selRef.current) {
+          e.preventDefault();
+          void confirm(selRef.current);
+        }
       }
     };
     window.addEventListener("keydown", onKey);
@@ -300,7 +305,7 @@ export default function Overlay() {
 
   return (
     <div
-      className={`ov-root ${busy ? "busy" : ""}`}
+      className={`ov-root ${busy ? "busy" : ""} ${busy === "scroll" ? "scrolling" : ""}`}
       onPointerDown={onDown}
       onPointerMove={onMove}
       onPointerUp={onUp}
@@ -330,8 +335,6 @@ export default function Overlay() {
             {busy ? (
               busy === "scroll" ? (
                 "Scrollbild – jetzt selbst scrollen …"
-              ) : busy === "auto" ? (
-                "Auto-Scroll läuft …"
               ) : (
                 "Wird aufgenommen …"
               )
@@ -349,20 +352,11 @@ export default function Overlay() {
                 <button
                   type="button"
                   className="ov-accept ov-scroll"
-                  title="Bereich mehrfach fotografieren, während du selbst scrollst – wird zu einem langen Bild zusammengesetzt (endet automatisch)"
+                  title="Bereich mehrfach fotografieren, während du selbst scrollst – wird zu einem langen Bild zusammengesetzt"
                   onPointerDown={(e) => e.stopPropagation()}
                   onClick={() => void run(sel, "scroll")}
                 >
                   Scrollbild
-                </button>
-                <button
-                  type="button"
-                  className="ov-accept ov-scroll"
-                  title="Bereich wird automatisch gescrollt und zum langen Bild zusammengesetzt"
-                  onPointerDown={(e) => e.stopPropagation()}
-                  onClick={() => void run(sel, "auto")}
-                >
-                  Auto
                 </button>
               </>
             )}
@@ -374,6 +368,13 @@ export default function Overlay() {
         <div className="ov-error" role="alert">
           {error}
           <span className="ov-error-hint"> – Esc zum Schließen, erneut versuchen</span>
+        </div>
+      )}
+
+      {!error && busy === "scroll" && (
+        <div className="ov-hint">
+          Selbst scrollen – <kbd>Enter</kbd> oder nochmal <kbd>Hotkey</kbd> = fertig
+          · <kbd>Esc</kbd> = verwerfen
         </div>
       )}
 

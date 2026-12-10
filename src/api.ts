@@ -38,8 +38,9 @@ export const api = {
   newCapture: () => invoke<void>("new_capture"),
   cancelCapture: () => invoke<void>("cancel_capture"),
   captureRegion: (r: RegionRequest) => invoke<CaptureResult>("capture_region", { ...r }),
-  captureScrollRegion: (r: RegionRequest, manual: boolean) =>
-    invoke<CaptureResult>("capture_scroll_region", { ...r, manual }),
+  captureScrollRegion: (r: RegionRequest) =>
+    invoke<CaptureResult>("capture_scroll_region", { ...r }),
+  finishScroll: () => invoke<void>("finish_scroll"),
   getCaptureB64: () => invoke<string>("get_capture_b64"),
   copyImage: (b64: string) => invoke<void>("copy_image", { b64 }),
   pickSavePath: (name: string) => invoke<SaveTarget | null>("pick_save_path", { name }),
