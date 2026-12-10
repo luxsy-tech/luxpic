@@ -121,7 +121,7 @@ function applyMove(o: Sel, start: Pt, p: Pt): Sel {
 
 export default function Overlay() {
   const [sel, setSel] = useState<Sel | null>(null);
-  const [busy, setBusy] = useState<null | "single" | "scroll">(null);
+  const [busy, setBusy] = useState<null | "single" | "scroll" | "auto">(null);
   const [error, setError] = useState<string | null>(null);
   const dragRef = useRef<Drag | null>(null);
   const selRef = useRef<Sel | null>(null);
@@ -157,20 +157,25 @@ export default function Overlay() {
     void api.cancelCapture().catch(() => undefined);
   }, []);
 
-  const run = useCallback(async (s: Sel, mode: "single" | "scroll") => {
+  const run = useCallback(async (s: Sel, mode: "single" | "scroll" | "auto") => {
     if (busyRef.current) return;
     setBusy(mode);
     setError(null);
     try {
-      const fn = mode === "scroll" ? api.captureScrollRegion : api.captureRegion;
-      await fn({
+      const req = {
         x: s.x,
         y: s.y,
         w: s.w,
         h: s.h,
         vw: window.innerWidth,
         vh: window.innerHeight,
-      });
+      };
+      if (mode === "single") {
+        await api.captureRegion(req);
+      } else {
+        // "scroll" = manueller Modus (Nutzer scrollt selbst), "auto" = automatisch
+        await api.captureScrollRegion(req, mode === "scroll");
+      }
       // Rust versteckt das Overlay bei Erfolg selbst.
       setSel(null);
       setBusy(null);
@@ -324,7 +329,9 @@ export default function Overlay() {
           >
             {busy ? (
               busy === "scroll" ? (
-                "Scrollbild wird aufgenommen …"
+                "Scrollbild – jetzt selbst scrollen …"
+              ) : busy === "auto" ? (
+                "Auto-Scroll läuft …"
               ) : (
                 "Wird aufgenommen …"
               )
@@ -342,11 +349,20 @@ export default function Overlay() {
                 <button
                   type="button"
                   className="ov-accept ov-scroll"
-                  title="Bereich beim automatischen Scrollen aufnehmen und zu einem langen Bild zusammensetzen"
+                  title="Bereich mehrfach fotografieren, während du selbst scrollst – wird zu einem langen Bild zusammengesetzt (endet automatisch)"
                   onPointerDown={(e) => e.stopPropagation()}
                   onClick={() => void run(sel, "scroll")}
                 >
                   Scrollbild
+                </button>
+                <button
+                  type="button"
+                  className="ov-accept ov-scroll"
+                  title="Bereich wird automatisch gescrollt und zum langen Bild zusammengesetzt"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={() => void run(sel, "auto")}
+                >
+                  Auto
                 </button>
               </>
             )}

@@ -237,20 +237,46 @@ describe("Aufnahme-Overlay – Scrollbild", () => {
 
     // Waehrenddessen zeigt das Badge den Scroll-Status
     expect(document.querySelector(".ov-badge")!.textContent).toContain(
-      "Scrollbild wird aufgenommen",
+      "Scrollbild – jetzt selbst scrollen",
     );
 
     await waitFor(() =>
-      expect(m.captureScrollRegion).toHaveBeenCalledWith({
-        x: 120,
-        y: 130,
-        w: 300,
-        h: 200,
-        vw: window.innerWidth,
-        vh: window.innerHeight,
-      }),
+      expect(m.captureScrollRegion).toHaveBeenCalledWith(
+        {
+          x: 120,
+          y: 130,
+          w: 300,
+          h: 200,
+          vw: window.innerWidth,
+          vh: window.innerHeight,
+        },
+        true, // manueller Modus
+      ),
     );
     // Der normale Aufnehmen-Pfad darf NICHT mitlaufen
+    expect(m.captureRegion).not.toHaveBeenCalled();
+  });
+
+  it("Auto-Button startet die automatische Scroll-Aufnahme", async () => {
+    render(<Overlay />);
+    const root = document.querySelector(".ov-root")!;
+    draw(root, 100, 100, 400, 300);
+
+    const auto = Array.from(document.querySelectorAll(".ov-scroll")).find(
+      (b) => b.textContent === "Auto",
+    )!;
+    fireEvent.click(auto);
+
+    expect(document.querySelector(".ov-badge")!.textContent).toContain(
+      "Auto-Scroll läuft",
+    );
+
+    await waitFor(() =>
+      expect(m.captureScrollRegion).toHaveBeenCalledWith(
+        expect.objectContaining({ x: 100, y: 100, w: 300, h: 200 }),
+        false, // automatischer Modus
+      ),
+    );
     expect(m.captureRegion).not.toHaveBeenCalled();
   });
 

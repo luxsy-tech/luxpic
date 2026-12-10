@@ -161,8 +161,14 @@ const SCROLL_NOTCHES: i32 = 2;
 /// Wartezeit nach dem Scrollen bis zum nächsten Foto (Animation/Render).
 const SCROLL_SETTLE_MS: u64 = 400;
 
-/// Scroll-Aufnahme: den markierten Bereich beim automatischen Scrollen
-/// mehrfach fotografieren und zu EINEM langen Screenshot zusammensetzen.
+/// Scroll-Aufnahme: den markierten Bereich mehrfach fotografieren und zu
+/// EINEM langen Screenshot zusammensetzen. Zwei Modi:
+/// - `manual == true`: Der Nutzer scrollt selbst; alle `TICK_MS` wird
+///   fotografiert und bei Inhaltänderung angehängt. Endet automatisch,
+///   wenn der Inhalt ~6 s unverändert bleibt (bzw. nach Abbruch über den
+///   Hotkey, Schritt-/Höhebegrenzung).
+/// - `manual == false`: LuxPic scrollt automatisch (Mausrad an der
+///   Bereichsmitte), bis der Inhalt stillsteht.
 /// Siehe `scroll_capture` für Stitching und Offset-Suche.
 #[tauri::command]
 pub async fn capture_scroll_region(
@@ -174,6 +180,7 @@ pub async fn capture_scroll_region(
     h: f64,
     vw: f64,
     vh: f64,
+    manual: bool,
 ) -> Result<CaptureResult, String> {
     let info = state
         .overlay
@@ -206,7 +213,11 @@ pub async fn capture_scroll_region(
     crate::hide_overlay(&app);
     tokio::time::sleep(std::time::Duration::from_millis(90)).await;
 
-    let outcome = scroll_loop(&state, ax, ay, aw, ah).await;
+    let outcome = if manual {
+        manual_scroll_loop(&state, ax, ay, aw, ah).await
+    } else {
+        auto_scroll_loop(&state, ax, ay, aw, ah).await
+    };
 
     state.scroll_active.store(false, std::sync::atomic::Ordering::SeqCst);
 
@@ -257,10 +268,9 @@ pub async fn capture_scroll_region(
     Ok(result)
 }
 
-/// Die eigentliche Schleife: Foto → scrollen → Foto → Stitching, bis der
-/// Inhalt stillsteht, die Abbruchbedingung greift oder die Grenzen
-/// (Schritte/Höhe) erreicht sind.
-async fn scroll_loop(
+/// Automatische Schleife: Foto → scrollen → Foto → Stitching, bis der
+/// Inhalt stillsteht oder die Grenzen (Schritte/Höhe) erreicht sind.
+async fn auto_scroll_loop(
     state: &State<'_, LuxState>,
     ax: i32,
     ay: i32,
@@ -310,6 +320,78 @@ async fn scroll_loop(
             // Kein sauberer Anschluss (Inhalt komplett anders) → aufhören,
             // statt ein lückenhaftes Bild zu erzeugen.
             eprintln!("[LuxPic] Scroll-Aufnahme: Anschluss unsicher (err={err:.1})");
+            break;
+        }
+
+        total += s;
+        let skip = acc.height().saturating_sub(total);
+        acc = scroll_capture::append_scrolled(&acc, &next, skip);
+        prev = next;
+        steps += 1;
+    }
+
+    Ok((acc, steps))
+}
+
+/// Manuelle Schleife: Der Nutzer scrollt selbst; alle `TICK_MS` wird
+/// fotografiert und bei Inhaltänderung angehängt. Endet automatisch nach
+/// `IDLE_TICKS` unveränderten Takten (~6 s – der Nutzer ist fertig),
+/// bei Abbruch (Hotkey), bei Schritt-/Höhebegrenzung oder nach `MAX_TICKS`.
+async fn manual_scroll_loop(
+    state: &State<'_, LuxState>,
+    ax: i32,
+    ay: i32,
+    aw: u32,
+    ah: u32,
+) -> Result<(image::RgbaImage, u32), String> {
+    use std::sync::atomic::Ordering;
+
+    const TICK_MS: u64 = 350;
+    const IDLE_TICKS: u32 = 18; // ~6 s ohne Änderung → fertig
+    const MAX_TICKS: u32 = 514; // ~3 min Gesamtdauer
+
+    let aborted = || state.scroll_abort.load(Ordering::SeqCst);
+    let shot = || capture::capture_region_abs(ax, ay, aw, ah);
+
+    let mut acc = shot()?;
+    let mut prev = acc.clone();
+    let mut total: u32 = 0;
+    let mut steps: u32 = 0;
+    let mut idle: u32 = 0;
+    let mut ticks: u32 = 0;
+
+    while ticks < MAX_TICKS
+        && steps < scroll_capture::MAX_STEPS
+        && acc.height() < scroll_capture::MAX_TOTAL_H
+    {
+        if aborted() {
+            return Err("Aufnahme abgebrochen.".into());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(TICK_MS)).await;
+        if aborted() {
+            return Err("Aufnahme abgebrochen.".into());
+        }
+        ticks += 1;
+
+        let next = match shot() {
+            Ok(img) => img,
+            Err(e) => return Err(e),
+        };
+
+        // Inhalt unverändert – der Nutzer scrollt (noch) nicht
+        if scroll_capture::is_still(&prev, &next) {
+            idle += 1;
+            if idle >= IDLE_TICKS {
+                break; // fertig: seit ~6 s kein Fortschritt mehr
+            }
+            continue;
+        }
+        idle = 0;
+
+        let (s, err) = scroll_capture::find_scroll_offset(&prev, &next);
+        if err > scroll_capture::MATCH_MAX_ERR {
+            // Kein sauberer Anschluss → Ergebnis bis hierhin behalten
+            eprintln!("[LuxPic] Scrollbild: Anschluss unsicher (err={err:.1})");
             break;
         }
 

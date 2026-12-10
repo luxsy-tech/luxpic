@@ -14,8 +14,9 @@ use image::RgbaImage;
 pub const MAX_STEPS: u32 = 40;
 /// Maximale Scrollweite pro Schritt in Pixeln (Suchbereich).
 pub const MAX_SCROLL_PX: u32 = 1200;
-/// Mindest-Scrollweite – kleinere Versätze sind Rauschen.
-pub const MIN_SCROLL_PX: u32 = 4;
+/// Mindest-Scrollweite – kleinere Versätze sind Rauschen (1 px ist bei
+/// manuellem Fein-Scrollen schon eine echte Bewegung).
+pub const MIN_SCROLL_PX: u32 = 1;
 /// Gesamthöhe des Ergebnisses (Begrenzung von Speicher und Canvas-Limits).
 pub const MAX_TOTAL_H: u32 = 30000;
 /// Zeilen des Vergleichsausschnitts.
