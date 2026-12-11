@@ -58,23 +58,67 @@ fn diff_at(prev: &RgbaImage, next: &RgbaImage, shift: u32) -> f64 {
     sum as f64 / count as f64
 }
 
+/// Wie `diff_at`, aber über die VOLLE Überlappung (alle Zeilen) –
+/// repräsentativer für die Endbewertung der Kandidaten.
+fn diff_full(prev: &RgbaImage, next: &RgbaImage, shift: u32) -> f64 {
+    let (pw, ph) = (prev.width() as usize, prev.height() as usize);
+    let (nw, nh) = (next.width() as usize, next.height() as usize);
+    let cols = pw.min(nw);
+    let rows = (ph.saturating_sub(shift as usize)).min(nh);
+    if rows == 0 || cols == 0 {
+        return f64::INFINITY;
+    }
+    let pb = prev.as_raw();
+    let nb = next.as_raw();
+    let mut sum: u64 = 0;
+    let mut count: u64 = 0;
+    for y in 0..rows {
+        let pbase = ((y + shift as usize) * pw) * 4;
+        let nbase = (y * nw) * 4;
+        for i in 0..cols * 4 {
+            sum += pb[pbase + i].abs_diff(nb[nbase + i]) as u64;
+        }
+        count += (cols * 4) as u64;
+    }
+    sum as f64 / count as f64
+}
+
 /// Scrollweite zwischen zwei aufeinanderfolgenden Fotos suchen:
-/// `next[y] == prev[y + s]`. Gibt `(s, mean_error)` zurück; ein kleiner
-/// Fehler bedeutet sicheren Anschluss.
+/// `next[y] == prev[y + s]`.
+///
+/// Phase1: Grobsuche über alle Kandidaten (volle Breite, erste PROBE_ROWS
+/// Zeilen). Phase2: Die Top-3-Kandidaten werden über die VOLLE
+/// Überlappung neu bewertet – das entscheidet verlässlicher zwischen
+/// ähnlichen Kandidaten (sonst rutschte die Naht um einige Pixel, was
+/// Doppelkonturen/„Unschärfe" erzeugte).
+/// Gibt `(s, mean_error)` zurück; ein kleiner Fehler bedeutet sicheren
+/// Anschluss.
 pub fn find_scroll_offset(prev: &RgbaImage, next: &RgbaImage) -> (u32, f64) {
     let max = MAX_SCROLL_PX
         .min(prev.height().saturating_sub(8))
         .max(MIN_SCROLL_PX);
-    let mut best = MIN_SCROLL_PX;
-    let mut best_err = f64::INFINITY;
+
+    // Phase1: Grobsuche über die ersten PROBE_ROWS Zeilen
+    let mut all: Vec<(u32, f64)> = Vec::new();
     let mut s = MIN_SCROLL_PX;
     while s <= max {
-        let e = diff_at(prev, next, s);
+        all.push((s, diff_at(prev, next, s)));
+        s += 1;
+    }
+    if all.is_empty() {
+        return (MIN_SCROLL_PX, f64::INFINITY);
+    }
+    all.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+
+    // Phase2: Top-3 über die volle Überlappung neu bewerten
+    let mut best = all[0].0;
+    let mut best_err = diff_full(prev, next, all[0].0);
+    for &(cand, _) in all.iter().take(3).skip(1) {
+        let e = diff_full(prev, next, cand);
         if e < best_err {
             best_err = e;
-            best = s;
+            best = cand;
         }
-        s += 1;
     }
     (best, best_err)
 }

@@ -290,7 +290,7 @@ async fn manual_scroll_loop(
 ) -> Result<(image::RgbaImage, u32), String> {
     use std::sync::atomic::Ordering;
 
-    const TICK_MS: u64 = 350;
+    const TICK_MS: u64 = 500;
     /// Notbremse gegen ein Vergessen des Endes (~12 min).
     const MAX_TICKS: u32 = 2000;
 
