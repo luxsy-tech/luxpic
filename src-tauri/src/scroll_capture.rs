@@ -106,9 +106,10 @@ fn copy_rows(
     }
 }
 
-/// Hat die Zeile einen zusammenhängenden weißen Streifen (>=100 px)?
-/// Erkennt auch teilweise weiße Nahtzeilen (nur rechte Hälfte weiß).
-fn row_has_wide_white_run(buf: &[u8], width: usize, y: usize) -> bool {
+/// Ist die Zeile ein weißes1-px-Artefakt? Kriterien: mehr als80 % der
+/// Pixel weiß (z. B.98 % weiße Nahtzeile mit vereinzelten dunklen Resten)
+/// ODER ein zusammenhängender weißer Lauf>=100px (z. B. nur rechte Hälfte).
+fn row_is_white_artifact(buf: &[u8], width: usize, y: usize) -> bool {
     const MIN_RUN: usize = 100;
     if width < MIN_RUN {
         return false;
@@ -117,20 +118,21 @@ fn row_has_wide_white_run(buf: &[u8], width: usize, y: usize) -> bool {
     if start + width * 4 > buf.len() {
         return false;
     }
+    let mut white = 0usize;
     let mut run = 0usize;
+    let mut max_run = 0usize;
     for i in 0..width {
         let o = start + i * 4;
-        let white = buf[o + 3] > 128 && buf[o] > 245 && buf[o + 1] > 245 && buf[o + 2] > 245;
-        if white {
+        let is_white = buf[o + 3] > 128 && buf[o] > 245 && buf[o + 1] > 245 && buf[o + 2] > 245;
+        if is_white {
+            white += 1;
             run += 1;
-            if run >= MIN_RUN {
-                return true;
-            }
+            max_run = max_run.max(run);
         } else {
             run = 0;
         }
     }
-    false
+    white * 10 >= width * 8 || max_run >= MIN_RUN
 }
 
 /// Zeile `y` durch ihre Nachbarzeileersetzen (weißes1-px-Artefakt).
@@ -178,7 +180,7 @@ pub fn append_scrolled(acc: &RgbaImage, next: &RgbaImage, skip: u32) -> RgbaImag
     // Weiße Naht-/Anfangszeile reparieren (Artefakt, kein Seiteninhalt)
     let seam = acc.height() as usize; // erste angehängte Zeile
     for y in [0usize, seam] {
-        if y < h_out as usize && row_has_wide_white_run(&buf, w, y) {
+        if y < h_out as usize && row_is_white_artifact(&buf, w, y) {
             repair_row(&mut buf, w, y, h_out as usize);
         }
     }
@@ -186,18 +188,18 @@ pub fn append_scrolled(acc: &RgbaImage, next: &RgbaImage, skip: u32) -> RgbaImag
     RgbaImage::from_raw(w as u32, h_out, buf).expect("Buffer passt zur Größe")
 }
 
-/// Weiße1-px-Artefakte am Bildanfang entfernen (das erste Foto läuft nicht
-/// durch `append_scrolled` und wird deshalb hier nachgebessert).
-pub fn repair_leading_white_rows(img: &mut RgbaImage) {
+/// Weiße1-px-Artefakte im gesamten Bild entfernen (auch Nahtzeilen mit
+/// vereinzelten dunklen Resten, z. B.98 % weiß – und der Bildanfang, der
+/// nicht durch `append_scrolled` läuft).
+pub fn repair_white_artifacts(img: &mut RgbaImage) {
     let (w, h) = (img.width() as usize, img.height() as usize);
     if w < 100 || h < 2 {
         return;
     }
     let mut data = img.as_raw().clone();
-    for y in 0..h.min(6) {
-        if row_has_wide_white_run(&data, w, y) {
-            let (from, to) = ((y + 1).min(h - 1) * w * 4, y * w * 4);
-            data.copy_within(from..from + w * 4, to);
+    for y in 0..h {
+        if row_is_white_artifact(&data, w, y) {
+            repair_row(&mut data, w, y, h);
         }
     }
     if let Some(new) = RgbaImage::from_raw(w as u32, h as u32, data) {
@@ -348,8 +350,8 @@ mod tests {
         for x in 0..300 {
             img.put_pixel(x, 0, image::Rgba([255u8, 255, 255, 255]));
         }
-        assert!(row_has_wide_white_run(img.as_raw(), 300, 0));
-        repair_leading_white_rows(&mut img);
+        assert!(row_is_white_artifact(img.as_raw(), 300, 0));
+        repair_white_artifacts(&mut img);
         assert_ne!(
             img.get_pixel(150, 0),
             &image::Rgba([255u8, 255, 255, 255]),
@@ -360,6 +362,26 @@ mod tests {
     }
 
     #[test]
+    fn fast_ganz_weisse_zeile_mit_dunklen_resten_wird_repariert() {
+        // Realistischer Fall:98 % weiß, aber vereinzelte dunkle Pixel
+        // unterbrechen den weißen Lauf (deshalb zaehlt der Weiß-Anteil).
+        let mut img = pattern(300, 20, 9);
+        for x in 0..300 {
+            img.put_pixel(x, 5, image::Rgba([255u8, 255, 255, 255]));
+        }
+        for x in (20..300).step_by(30) {
+            img.put_pixel(x, 5, image::Rgba([10u8, 10, 10, 255])); // dunkle Reste
+        }
+        assert!(row_is_white_artifact(img.as_raw(), 300, 5));
+        repair_white_artifacts(&mut img);
+        assert_ne!(
+            img.get_pixel(150, 5),
+            &image::Rgba([255u8, 255, 255, 255]),
+            "weiße Nahtzeile muss entfernt sein"
+        );
+    }
+
+    #[test]
     fn schmale_weisse_flecken_gelten_nicht_als_artefakt() {
         // Normaler heller Text/Bestandteil: kein breiter weißer Lauf
         let mut img = pattern(300, 20, 9);
@@ -367,7 +389,7 @@ mod tests {
             // nur40 px breit
             img.put_pixel(x, 3, image::Rgba([255u8, 255, 255, 255]));
         }
-        assert!(!row_has_wide_white_run(img.as_raw(), 300, 3));
+        assert!(!row_is_white_artifact(img.as_raw(), 300, 3));
     }
 
     #[test]

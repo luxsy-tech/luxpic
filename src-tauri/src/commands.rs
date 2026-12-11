@@ -232,8 +232,8 @@ pub async fn capture_scroll_region(
         }
     };
 
-    // Weiße1-px-Artefakte am Bildanfang nachbessern
-    scroll_capture::repair_leading_white_rows(&mut img);
+    // Weiße1-px-Artefakte im gesamten Bild nachbessern
+    scroll_capture::repair_white_artifacts(&mut img);
 
     // Fertig: Overlay weg, Editor auf.
     crate::hide_overlay(&app);
