@@ -223,7 +223,7 @@ pub async fn capture_scroll_region(
         let _ = win.set_ignore_cursor_events(false);
     }
 
-    let (img, steps) = match outcome {
+    let (mut img, steps) = match outcome {
         Ok(v) => v,
         Err(e) => {
             // Abbruch (Esc): Auswahl wieder freigeben.
@@ -231,6 +231,9 @@ pub async fn capture_scroll_region(
             return Err(e);
         }
     };
+
+    // Weiße1-px-Artefakte am Bildanfang nachbessern
+    scroll_capture::repair_leading_white_rows(&mut img);
 
     // Fertig: Overlay weg, Editor auf.
     crate::hide_overlay(&app);

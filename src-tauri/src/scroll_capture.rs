@@ -106,21 +106,44 @@ fn copy_rows(
     }
 }
 
-/// Ist eine Zeile komplett weiß? (Naht-Artefakt: echte weiße Seitenzeilen
-/// gibt es in Listen/Tabellen nicht.)
-fn row_is_white(buf: &[u8], width: usize, y: usize) -> bool {
-    let start = y * width * 4;
-    let end = start + width * 4;
-    if end > buf.len() {
+/// Hat die Zeile einen zusammenhängenden weißen Streifen (>=100 px)?
+/// Erkennt auch teilweise weiße Nahtzeilen (nur rechte Hälfte weiß).
+fn row_has_wide_white_run(buf: &[u8], width: usize, y: usize) -> bool {
+    const MIN_RUN: usize = 100;
+    if width < MIN_RUN {
         return false;
     }
-    buf[start..end]
-        .chunks_exact(4)
-        .filter(|px| px[3] > 128) // nur deckende Pixel zählen
-        .take(8)
-        .filter(|px| px[0] > 245 && px[1] > 245 && px[2] > 245)
-        .count()
-        == 8
+    let start = y * width * 4;
+    if start + width * 4 > buf.len() {
+        return false;
+    }
+    let mut run = 0usize;
+    for i in 0..width {
+        let o = start + i * 4;
+        let white = buf[o + 3] > 128 && buf[o] > 245 && buf[o + 1] > 245 && buf[o + 2] > 245;
+        if white {
+            run += 1;
+            if run >= MIN_RUN {
+                return true;
+            }
+        } else {
+            run = 0;
+        }
+    }
+    false
+}
+
+/// Zeile `y` durch ihre Nachbarzeileersetzen (weißes1-px-Artefakt).
+fn repair_row(buf: &mut [u8], width: usize, y: usize, height: usize) {
+    if height < 2 {
+        return;
+    }
+    let src = if y + 1 < height { y + 1 } else { y - 1 };
+    if src == y {
+        return;
+    }
+    let (from, to) = (src * width * 4, y * width * 4);
+    buf.copy_within(from..from + width * 4, to);
 }
 
 /// Nächstes Foto unter Berücksichtigung der Überlappung anhängen:
@@ -155,13 +178,31 @@ pub fn append_scrolled(acc: &RgbaImage, next: &RgbaImage, skip: u32) -> RgbaImag
     // Weiße Naht-/Anfangszeile reparieren (Artefakt, kein Seiteninhalt)
     let seam = acc.height() as usize; // erste angehängte Zeile
     for y in [0usize, seam] {
-        if y + 1 < h_out as usize && row_is_white(&buf, w, y) {
-            let (from, to) = ((y + 1) * w * 4, y * w * 4);
-            buf.copy_within(from..from + w * 4, to);
+        if y < h_out as usize && row_has_wide_white_run(&buf, w, y) {
+            repair_row(&mut buf, w, y, h_out as usize);
         }
     }
 
     RgbaImage::from_raw(w as u32, h_out, buf).expect("Buffer passt zur Größe")
+}
+
+/// Weiße1-px-Artefakte am Bildanfang entfernen (das erste Foto läuft nicht
+/// durch `append_scrolled` und wird deshalb hier nachgebessert).
+pub fn repair_leading_white_rows(img: &mut RgbaImage) {
+    let (w, h) = (img.width() as usize, img.height() as usize);
+    if w < 100 || h < 2 {
+        return;
+    }
+    let mut data = img.as_raw().clone();
+    for y in 0..h.min(6) {
+        if row_has_wide_white_run(&data, w, y) {
+            let (from, to) = ((y + 1).min(h - 1) * w * 4, y * w * 4);
+            data.copy_within(from..from + w * 4, to);
+        }
+    }
+    if let Some(new) = RgbaImage::from_raw(w as u32, h as u32, data) {
+        *img = new;
+    }
 }
 
 #[cfg(test)]
@@ -298,6 +339,35 @@ mod tests {
         let (s, err) = find_scroll_offset(&a, &b);
         assert_eq!(s, scroll, "Scrollweite muss exakt sein (err={err:.2})");
         assert!(err < MATCH_MAX_ERR, "err={err:.2}");
+    }
+
+    #[test]
+    fn weisse_anfangszeile_wird_repariert() {
+        // Weißes1-px-Artefakt am Bildanfang (nur rechte Haelfte weiß)
+        let mut img = pattern(300, 50, 7);
+        for x in 0..300 {
+            img.put_pixel(x, 0, image::Rgba([255u8, 255, 255, 255]));
+        }
+        assert!(row_has_wide_white_run(img.as_raw(), 300, 0));
+        repair_leading_white_rows(&mut img);
+        assert_ne!(
+            img.get_pixel(150, 0),
+            &image::Rgba([255u8, 255, 255, 255]),
+            "weiße Anfangszeile muss entfernt sein"
+        );
+        // Nur die erste Zeile wird angefasst
+        assert_ne!(img.get_pixel(150, 1), &image::Rgba([255u8, 255, 255, 255]));
+    }
+
+    #[test]
+    fn schmale_weisse_flecken_gelten_nicht_als_artefakt() {
+        // Normaler heller Text/Bestandteil: kein breiter weißer Lauf
+        let mut img = pattern(300, 20, 9);
+        for x in 100..140 {
+            // nur40 px breit
+            img.put_pixel(x, 3, image::Rgba([255u8, 255, 255, 255]));
+        }
+        assert!(!row_has_wide_white_run(img.as_raw(), 300, 3));
     }
 
     #[test]
