@@ -13,30 +13,29 @@ use image::RgbaImage;
 /// Maximale Anzahl Scroll-Schritte (Begrenzung; die Gesamthöhe begrenzt
 /// ohnehin stärker).
 pub const MAX_STEPS: u32 = 600;
-/// Maximale Scrollweite pro Schritt in Pixeln (Suchbereich).
-pub const MAX_SCROLL_PX: u32 = 1200;
 /// Mindest-Scrollweite – kleinere Versätze sind Rauschen (1 px ist bei
 /// manuellem Fein-Scrollen schon eine echte Bewegung).
 pub const MIN_SCROLL_PX: u32 = 1;
 /// Gesamthöhe des Ergebnisses (Begrenzung von Speicher und Canvas-Limits).
 pub const MAX_TOTAL_H: u32 = 30000;
 /// Zeilen des Vergleichsausschnitts.
-const PROBE_ROWS: usize = 48;
-/// Breite des Vergleichsausschnitts (Mitte des Bildes).
-const PROBE_COLS: usize = 400;
+const PROBE_ROWS: usize = 32;
+/// Scrollweite bis zu diesem Wert wird gesucht (px) – groß genug für
+/// schnelles Scrollen zwischen zwei Aufnahmen.
+pub const MAX_SCROLL_PX: u32 = 3000;
 /// Stillstand-Schwelle (mean abs diff 0..255): Inhalt hat sich nicht bewegt.
 pub const STILL_THRESHOLD: f64 = 4.0;
 /// Offset-Match gilt als zu ungenau (kein sauberer Anschluss möglich).
 pub const MATCH_MAX_ERR: f64 = 45.0;
 
 /// Mean absolute difference (0..255) zwischen `prev[y + shift]` und `next[y]`
-/// über einen Ausschnitt in der Bildmitte. `f64::INFINITY` bei leerem Vergleich.
+/// über die VOLLE Bildbreite. Bewusst die ganze Breite (statt eines
+/// Ausschnitts in der Mitte): In Listen/Tabellen ist die Mitte häufig nur
+/// Hintergrund – dann wäre die Scrollweite mehrdeutig (Doppelungen).
 fn diff_at(prev: &RgbaImage, next: &RgbaImage, shift: u32) -> f64 {
     let (pw, ph) = (prev.width() as usize, prev.height() as usize);
     let (nw, nh) = (next.width() as usize, next.height() as usize);
-    let w = pw.min(nw);
-    let cols = w.min(PROBE_COLS);
-    let x0 = (w - cols) / 2;
+    let cols = pw.min(nw);
     let rows = PROBE_ROWS
         .min(ph.saturating_sub(shift as usize))
         .min(nh);
@@ -48,8 +47,8 @@ fn diff_at(prev: &RgbaImage, next: &RgbaImage, shift: u32) -> f64 {
     let mut sum: u64 = 0;
     let mut count: u64 = 0;
     for y in 0..rows {
-        let pbase = ((y + shift as usize) * pw + x0) * 4;
-        let nbase = (y * nw + x0) * 4;
+        let pbase = ((y + shift as usize) * pw) * 4;
+        let nbase = (y * nw) * 4;
         for i in 0..cols * 4 {
             sum += pb[pbase + i].abs_diff(nb[nbase + i]) as u64;
         }
@@ -229,5 +228,58 @@ mod tests {
         });
         let (_s, err) = find_scroll_offset(&a, &b);
         assert!(err > MATCH_MAX_ERR, "err={err:.2} sollte hoch sein");
+    }
+
+    /// Listen-Struktur wie bei echten Docker-/Server-Listen: gleich hohe
+    /// Zeilen mit wechselndem Hintergrund über die volle Breite, Text nur
+    /// ganz links (Namen) und rechts (Pfade) – die Mitte ist informationsschwach.
+    /// Genau diese Struktur machte einen Vergleichsausschnitt aus der Bildmitte
+    /// mehrdeutig (Doppelungen im Ergebnis).
+    fn list_image(w: u32, h: u32) -> RgbaImage {
+        RgbaImage::from_fn(w, h, |x, y| {
+            let row = y / 41; // Zeilenhöhe wie in echten Listen
+            let bar = if row % 2 == 0 {
+                [24u8, 38, 64, 255]
+            } else {
+                [30u8, 46, 74, 255]
+            };
+            if x > 140 && x < w.saturating_sub(140) {
+                return image::Rgba(bar); // Mitte: nur Balken (kein Text)
+            }
+            // Eindeutiger „Text“ pro Zeile links/rechts
+            let v = ((row.wrapping_mul(197) ^ (x as u32).wrapping_mul(7)) % 250) as u8 + 3;
+            if x <= 140 {
+                image::Rgba([v, v.wrapping_add(60), 230, 255])
+            } else {
+                image::Rgba([230, v, v.wrapping_add(40), 255])
+            }
+        })
+    }
+
+    #[test]
+    fn listenstruktur_wird_exakt_gemessen() {
+        // Scrollweite als Vielfaches der Zeilenhöhe – der harteste Fall,
+        // weil Balken und Struktur dabei exakt gleich aussehen.
+        let full = list_image(700, 3000);
+        let scroll = 410u32; // 10 Zeilen
+        let a = crop(&full, 0, 0, 700, 600);
+        let b = crop(&full, 0, scroll, 700, 600);
+        let (s, err) = find_scroll_offset(&a, &b);
+        assert_eq!(s, scroll, "Scrollweite muss exakt sein (err={err:.2})");
+        assert!(err < MATCH_MAX_ERR, "err={err:.2}");
+    }
+
+    #[test]
+    fn scrollweite_ueber_frueherer_suchgrenze() {
+        // Schnelles Scrollen zwischen zwei Aufnahmen: mehr als die fruehere
+        // Grenze von 1200 px – sonst wurde die Naht falsch gesetzt.
+        // Voraussetzung: Die Fotos ueberlappen sich noch (a hoeher als s).
+        let full = list_image(700, 4000);
+        let scroll = 1470u32;
+        let a = crop(&full, 0, 0, 700, 2000);
+        let b = crop(&full, 0, scroll, 700, 600);
+        let (s, err) = find_scroll_offset(&a, &b);
+        assert_eq!(s, scroll, "Scrollweite muss exakt sein (err={err:.2})");
+        assert!(err < MATCH_MAX_ERR, "err={err:.2}");
     }
 }
