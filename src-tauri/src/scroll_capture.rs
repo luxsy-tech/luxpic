@@ -192,6 +192,74 @@ fn repair_row(buf: &mut [u8], width: usize, y: usize, height: usize) {
     buf.copy_within(from..from + width * 4, to);
 }
 
+/// Pixel-Differenz zweier Zeilen (volle Breite) – Mittelwert 0..255.
+fn row_diff(a: &RgbaImage, a_y: u32, b: &RgbaImage, b_y: u32) -> f64 {
+    let (aw, ah) = (a.width() as usize, a.height() as usize);
+    let (bw, bh) = (b.width() as usize, b.height() as usize);
+    if a_y as usize >= ah || b_y as usize >= bh {
+        return f64::INFINITY;
+    }
+    let cols = aw.min(bw);
+    if cols == 0 {
+        return f64::INFINITY;
+    }
+    let pa = a.as_raw();
+    let pb = b.as_raw();
+    let ab = (a_y as usize * aw) * 4;
+    let bb = (b_y as usize * bw) * 4;
+    let mut sum: u64 = 0;
+    for i in 0..cols * 4 {
+        sum += pa[ab + i].abs_diff(pb[bb + i]) as u64;
+    }
+    sum as f64 / (cols * 4) as f64
+}
+
+/// Anschluss vor dem Anhängen prüfen und `skip` korrigieren.
+///
+/// Die letzte acc-Zeile muss in `next` an der erwarteten Stelle
+/// (`skip - 1`) wiederkehren. Liegt sie um `k` px daneben, war die
+/// gemessene Scrollsumme um `k` zu klein (Lücke) bzw. zu groß
+/// (Doppelung) – `skip` wird um `k` korrigiert. Nur wenn die Zeile
+/// eindeutig ist (Text statt leere Fläche) und die Verbesserung deutlich,
+/// wird korrigiert.
+pub fn correct_skip(acc: &RgbaImage, next: &RgbaImage, skip: u32) -> u32 {
+    if acc.height() == 0 || skip == 0 || next.height() == 0 {
+        return skip;
+    }
+    let a_last = acc.height() - 1;
+    let base = (skip - 1) as i64;
+    let base_err = row_diff(acc, a_last, next, skip - 1);
+    if base_err < 4.0 {
+        return skip; // passt bereits
+    }
+    let mut best_k = 0i64;
+    let mut best_err = base_err;
+    for k in -600i64..=600i64 {
+        if k == 0 {
+            continue;
+        }
+        let idx = base - k;
+        if idx < 0 || idx as u32 >= next.height() {
+            continue;
+        }
+        let e = row_diff(acc, a_last, next, idx as u32);
+        // Bei gleichem Fehler den kleinsten Versatz bevorzugen (periodische
+        // Muster dürfen nicht zufaellig ein grosses k gewinnen).
+        if e < best_err || (e == best_err && k.abs() < best_k.abs()) {
+            best_err = e;
+            best_k = k;
+        }
+    }
+    if best_k != 0 && best_err < 4.0 && best_err * 3.0 < base_err {
+        eprintln!(
+            "[LuxPic] Scrollbild: Naht korrigiert (skip {skip} -> {}, k={best_k}, err {base_err:.1}->{best_err:.1})",
+            (skip as i64 - best_k) as u32
+        );
+        return ((skip as i64 - best_k).clamp(0, next.height() as i64)) as u32;
+    }
+    skip
+}
+
 /// Nächstes Foto unter Berücksichtigung der Überlappung anhängen:
 /// Die ersten `skip` Zeilen von `next` sind bereits in `acc` enthalten.
 /// Repariert anschließend ein weißes Naht-Artefakt (1-px-Linie an der
@@ -256,10 +324,13 @@ mod tests {
     use super::*;
     use image::imageops::crop_imm;
 
-    /// Deterministisches Musterbild.
+    /// Deterministisches Musterbild (mit gebrochener Periode, damit
+    /// y und y+256 nicht kollidieren).
     fn pattern(w: u32, h: u32, seed: u32) -> RgbaImage {
         RgbaImage::from_fn(w, h, |x, y| {
-            let v = ((x.wrapping_mul(7) ^ y.wrapping_mul(13) ^ seed.wrapping_mul(31)) % 256) as u8;
+            let v = ((x.wrapping_mul(7) ^ y.wrapping_mul(13) ^ (y / 256).wrapping_mul(91)
+                ^ seed.wrapping_mul(31))
+                % 256) as u8;
             image::Rgba([v, v.wrapping_add(40), v.wrapping_add(90), 255])
         })
     }
@@ -434,6 +505,29 @@ mod tests {
             img.put_pixel(x, 3, image::Rgba([255u8, 255, 255, 255]));
         }
         assert!(!row_is_white_artifact(img.as_raw(), 300, 3));
+    }
+
+    #[test]
+    fn naht_korrektur_schliesst_luecke() {
+        // acc endet bei Zeile A; next enthaelt die acc-letzte Zeile um k px
+        // tiefer als erwartet (gemessene Scrollsumme war um k zu klein).
+        let full = pattern(300, 1200, 21);
+        let a = crop(&full, 0, 0, 300, 600); // Inhalt0..600
+        let scroll = 400u32; // echte Scrollweite
+        let next = crop(&full, 0, scroll, 300, 600); // Inhalt400..1000
+        // skip so berechnen, als waere die Scrollsumme um120px zu klein gewesen
+        let wrong_skip = 600u32 - (scroll - 120);
+        let fixed = correct_skip(&a, &next, wrong_skip);
+        assert_eq!(fixed, 600 - scroll, "skip muss auf den echten Wert korrigiert werden");
+    }
+
+    #[test]
+    fn naht_korrektur_laesst_korrekten_skip_unangetastet() {
+        let full = pattern(300, 1200, 22);
+        let a = crop(&full, 0, 0, 300, 600);
+        let next = crop(&full, 0, 400, 300, 600);
+        let skip = 600u32 - 400;
+        assert_eq!(correct_skip(&a, &next, skip), skip, "korrekter Skip bleibt");
     }
 
     #[test]

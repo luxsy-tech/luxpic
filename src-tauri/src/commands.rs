@@ -335,7 +335,8 @@ async fn manual_scroll_loop(
         }
 
         total += s;
-        let skip = acc.height().saturating_sub(total);
+        let mut skip = acc.height().saturating_sub(total);
+        skip = scroll_capture::correct_skip(&acc, &next, skip);
         acc = scroll_capture::append_scrolled(&acc, &next, skip);
         prev = next;
         steps += 1;
