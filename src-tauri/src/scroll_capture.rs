@@ -18,8 +18,9 @@ pub const MAX_STEPS: u32 = 600;
 pub const MIN_SCROLL_PX: u32 = 1;
 /// Gesamthöhe des Ergebnisses (Begrenzung von Speicher und Canvas-Limits).
 pub const MAX_TOTAL_H: u32 = 30000;
-/// Zeilen des Vergleichsausschnitts.
-const PROBE_ROWS: usize = 32;
+/// Zeilen des Vergleichsausschnitts (je mehr Kontext, desto eindeutiger
+/// die Scrollweite – zu wenig führte zu Doppelungen an Listen-Strukturen).
+const PROBE_ROWS: usize = 64;
 /// Scrollweite bis zu diesem Wert wird gesucht (px) – groß genug für
 /// schnelles Scrollen zwischen zwei Aufnahmen.
 pub const MAX_SCROLL_PX: u32 = 3000;
@@ -105,19 +106,39 @@ fn copy_rows(
     }
 }
 
+/// Ist eine Zeile komplett weiß? (Naht-Artefakt: echte weiße Seitenzeilen
+/// gibt es in Listen/Tabellen nicht.)
+fn row_is_white(buf: &[u8], width: usize, y: usize) -> bool {
+    let start = y * width * 4;
+    let end = start + width * 4;
+    if end > buf.len() {
+        return false;
+    }
+    buf[start..end]
+        .chunks_exact(4)
+        .filter(|px| px[3] > 128) // nur deckende Pixel zählen
+        .take(8)
+        .filter(|px| px[0] > 245 && px[1] > 245 && px[2] > 245)
+        .count()
+        == 8
+}
+
 /// Nächstes Foto unter Berücksichtigung der Überlappung anhängen:
 /// Die ersten `skip` Zeilen von `next` sind bereits in `acc` enthalten.
+/// Repariert anschließend ein weißes Naht-Artefakt (1-px-Linie an der
+/// Naht bzw. am Bildanfang), indem die betroffene Zeile durch ihre
+/// Nachbarzeileersetzt wird.
 pub fn append_scrolled(acc: &RgbaImage, next: &RgbaImage, skip: u32) -> RgbaImage {
-    let w = acc.width().min(next.width());
+    let w = acc.width().min(next.width()) as usize;
     let keep = next.height().saturating_sub(skip);
     let h_out = acc.height() + keep;
-    let mut buf = vec![0u8; w as usize * h_out as usize * 4];
+    let mut buf = vec![0u8; w * h_out as usize * 4];
     copy_rows(
         acc.as_raw(),
         acc.width(),
         0,
         &mut buf,
-        w,
+        w as u32,
         0,
         acc.height(),
     );
@@ -126,11 +147,21 @@ pub fn append_scrolled(acc: &RgbaImage, next: &RgbaImage, skip: u32) -> RgbaImag
         next.width(),
         skip,
         &mut buf,
-        w,
+        w as u32,
         acc.height(),
         keep,
     );
-    RgbaImage::from_raw(w, h_out, buf).expect("Buffer passt zur Größe")
+
+    // Weiße Naht-/Anfangszeile reparieren (Artefakt, kein Seiteninhalt)
+    let seam = acc.height() as usize; // erste angehängte Zeile
+    for y in [0usize, seam] {
+        if y + 1 < h_out as usize && row_is_white(&buf, w, y) {
+            let (from, to) = ((y + 1) * w * 4, y * w * 4);
+            buf.copy_within(from..from + w * 4, to);
+        }
+    }
+
+    RgbaImage::from_raw(w as u32, h_out, buf).expect("Buffer passt zur Größe")
 }
 
 #[cfg(test)]
