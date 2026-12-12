@@ -298,6 +298,10 @@ async fn manual_scroll_loop(
     let finished = || state.scroll_finish.load(Ordering::SeqCst);
     let shot = || capture::capture_region_abs(ax, ay, aw, ah);
 
+    // Dem Frontend Zeit geben, die Griffpunkte/Handles nach dem Klick zu
+    // entfernen – sonst landen weiße Quadrate im ersten Foto.
+    tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+
     let mut acc = shot()?;
     let mut prev = acc.clone();
     let mut total: u32 = 0;
