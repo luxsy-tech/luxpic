@@ -8,7 +8,9 @@ import Overlay from "./Overlay";
 const m = vi.hoisted(() => ({
   captureRegion: vi.fn(async (_s: unknown) => undefined),
   captureScrollRegion: vi.fn(async (_s: unknown) => undefined),
+  captureVideoRegion: vi.fn(async (_s: unknown) => undefined),
   finishScroll: vi.fn(async () => undefined),
+  finishVideo: vi.fn(async () => undefined),
   cancelCapture: vi.fn(async () => undefined),
   log: vi.fn(async () => undefined),
   listeners: {} as Record<string, Array<(p: unknown) => void>>,
@@ -25,7 +27,9 @@ vi.mock("../api", () => ({
   api: {
     captureRegion: m.captureRegion,
     captureScrollRegion: m.captureScrollRegion,
+    captureVideoRegion: m.captureVideoRegion,
     finishScroll: m.finishScroll,
+    finishVideo: m.finishVideo,
     cancelCapture: m.cancelCapture,
     log: m.log,
   },
@@ -270,6 +274,70 @@ describe("Aufnahme-Overlay – Scrollbild", () => {
 
     await waitFor(() => expect(m.finishScroll).toHaveBeenCalled());
     expect(m.captureRegion).not.toHaveBeenCalled();
+  });
+
+  it("Video-Button startet die Videoaufnahme", async () => {
+    render(<Overlay />);
+    const root = document.querySelector(".ov-root")!;
+    draw(root, 100, 100, 400, 300);
+
+    fireEvent.click(document.querySelector(".ov-video")!);
+
+    await waitFor(() =>
+      expect(m.captureVideoRegion).toHaveBeenCalledWith({
+        x: 100,
+        y: 100,
+        w: 300,
+        h: 200,
+        vw: window.innerWidth,
+        vh: window.innerHeight,
+      }),
+    );
+    // Nur der Video-Pfad darf laufen
+    expect(m.captureRegion).not.toHaveBeenCalled();
+    expect(m.captureScrollRegion).not.toHaveBeenCalled();
+  });
+
+  it("Badge, Hinweis und Rahmen zeigen den Video-Modus", () => {
+    render(<Overlay />);
+    const root = document.querySelector(".ov-root")!;
+    draw(root, 100, 100, 400, 300);
+
+    fireEvent.click(document.querySelector(".ov-video")!);
+
+    expect(document.querySelector(".ov-badge")!.textContent).toContain(
+      "Video wird aufgenommen",
+    );
+    const hint = document.querySelector(".ov-hint")!;
+    expect(hint.textContent).toContain("Video aufnehmen");
+    expect(hint.textContent).toContain("beenden");
+    // Rahmen wie beim Scrollbild: weißer Ring liegt außerhalb der Region,
+    // damit nichts davon im Video landet.
+    expect(document.querySelector(".ov-root")!.className).toContain("scrolling");
+  });
+
+  it("Enter beendet die laufende Videoaufnahme", async () => {
+    render(<Overlay />);
+    const root = document.querySelector(".ov-root")!;
+    draw(root, 100, 100, 400, 300);
+
+    fireEvent.click(document.querySelector(".ov-video")!);
+    fireEvent.keyDown(window, { key: "Enter" });
+
+    await waitFor(() => expect(m.finishVideo).toHaveBeenCalled());
+    expect(m.finishScroll).not.toHaveBeenCalled();
+  });
+
+  it("Esc verwirft die laufende Videoaufnahme", async () => {
+    render(<Overlay />);
+    const root = document.querySelector(".ov-root")!;
+    draw(root, 100, 100, 400, 300);
+
+    fireEvent.click(document.querySelector(".ov-video")!);
+    fireEvent.keyDown(window, { key: "Escape" });
+
+    await waitFor(() => expect(m.cancelCapture).toHaveBeenCalled());
+    expect(m.finishVideo).not.toHaveBeenCalled();
   });
 
   it("Esc verwirft die laufende Scroll-Aufnahme", async () => {

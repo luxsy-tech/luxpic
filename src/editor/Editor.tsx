@@ -3,6 +3,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
+import { convertFileSrc } from "@tauri-apps/api/core";
 import { api, type CaptureResult, type UpdateInfo } from "../api";
 import type { Annotation, Crop, Doc, DocImage, HistoryTab, Rect, Snapshot, TextEditState, ToolId } from "../types";
 import { uid } from "../types";
@@ -43,6 +44,16 @@ function historyLabel(name: string): string {
   const m = /_(\d{2})-(\d{2})-(\d{2})(?:-\d+)?$/.exec(name);
   const time = m ? `${m[1]}:${m[2]}:${m[3]}` : name;
   return name.includes("Kombi") ? `Kombi ${time}` : time;
+}
+
+/** Ein aufgenommenes Video (Vorschau im Editor). */
+interface VideoInfo {
+  path: string;
+  name: string;
+  width: number;
+  height: number;
+  seconds: number;
+  frames: number;
 }
 
 interface Pt {
@@ -142,6 +153,11 @@ export default function Editor() {
   const [pastePending, setPastePending] = useState<HTMLImageElement | null>(null);
   /** Zoom: "fit" = an Fenster anpassen, Zahl = fester Faktor. */
   const [zoom, setZoom] = useState<"fit" | number>("fit");
+  /** Zuletzt aufgenommenes Video (Vorschau mit Abspielsteuerung). */
+  const [video, setVideo] = useState<VideoInfo | null>(null);
+  /** Base64-Rückfall, falls das Asset-Protokoll die Datei nicht liefert. */
+  const [videoFallbackUrl, setVideoFallbackUrl] = useState("");
+  const videoFallback = useRef(false);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -158,6 +174,15 @@ export default function Editor() {
   useEffect(() => {
     docRef.current = doc;
   }, [doc]);
+
+  // Video-URL: Asset-Protokoll (direkt aus der Datei, kein Einlesen).
+  // Schlägt das fehl (z.B. Scope), liest ein Fallback den Inhalt als Base64.
+  useEffect(() => {
+    videoFallback.current = false;
+    setVideoFallbackUrl("");
+  }, [video]);
+
+  const videoUrl = videoFallbackUrl || (video ? convertFileSrc(video.path) : "");
 
   // Aktuellen Hotkey aus Rust holen (ggf. gespeicherte Abweichung vom Standard)
   useEffect(() => {
@@ -388,6 +413,7 @@ export default function Editor() {
     setDraft(null);
     setCropDraft(null);
     setTextEdit(null);
+    setVideo(null); // Bild anzeigen statt Video
   };
 
   const goPrev = () => {
@@ -407,6 +433,7 @@ export default function Editor() {
 
   const loadCapture = useCallback(
     async (result?: CaptureResult) => {
+      setVideo(null); // Neues Bild übernimmt die Vorschau
       try {
         const b64 = await api.getCaptureB64();
         const img = new Image();
@@ -424,6 +451,17 @@ export default function Editor() {
     [addTab, showToast],
   );
 
+  /** Rückfall: Wenn das Asset-Protokoll die Datei nicht liefert, wird sie
+   *  als Base64 eingelesen (garantiert Abspielbarkeit, nur langsamer). */
+  const loadVideoFallback = useCallback(() => {
+    if (!video || videoFallback.current) return;
+    videoFallback.current = true;
+    api
+      .readFileB64(video.path)
+      .then((b64) => setVideoFallbackUrl(`data:video/mp4;base64,${b64}`))
+      .catch((e) => void api.log(`video-fallback: ${String(e)}`));
+  }, [video]);
+
   // Rust meldet: Aufnahme fertig / Fehler
   useEffect(() => {
     let dead = false;
@@ -438,6 +476,10 @@ export default function Editor() {
     };
     reg<CaptureResult>("capture:ready", (p) => void loadCapture(p));
     reg<string>("capture:error", (msg) => showToast(msg));
+    reg<VideoInfo>("video:ready", (p) => {
+      setVideo(p);
+      showToast(`Video gespeichert: ${p.name}`);
+    });
     return () => {
       dead = true;
       unlisteners.forEach((u) => u());
@@ -1441,7 +1483,7 @@ export default function Editor() {
         blurStrength={blurStrength}
         onBlurStrength={setBlurStrength}
         selectedToolContext={selectedToolContext}
-        hasImage={!!doc.image}
+        hasImage={!video && !!doc.image}
         canUndo={hist.past > 0}
         canRedo={hist.future > 0}
         onUndo={undo}
@@ -1471,7 +1513,24 @@ export default function Editor() {
 
 
       <div className="content" ref={containerRef}>
-        {doc.image ? (
+        {video ? (
+          <div className="video-wrap">
+            <video
+              key={video.path}
+              controls
+              preload="metadata"
+              src={videoUrl}
+              onError={() => void loadVideoFallback()}
+            />
+            <div className="video-meta">
+              <strong>{video.name}</strong>
+              <span>
+                {video.width} × {video.height} px · {video.seconds.toFixed(1)} s ·{" "}
+                {video.frames} Frames
+              </span>
+            </div>
+          </div>
+        ) : doc.image ? (
           <div className="canvas-wrap" style={{ width: canvasW, height: canvasH }}>
             <canvas
               ref={canvasRef}
@@ -1572,10 +1631,19 @@ export default function Editor() {
 
       <footer className="statusbar">
         <span className="status-tool">
-          {doc.image ? `${labelOf(tool)} · ${TOOL_HINTS[tool]}` : "Bereit"}
+          {video
+            ? `Video · ${video.name}`
+            : doc.image
+              ? `${labelOf(tool)} · ${TOOL_HINTS[tool]}`
+              : "Bereit"}
         </span>
         <span className="spacer" />
-        {doc.image && (
+        {video && (
+          <span>
+            {video.width} × {video.height} px · {video.frames} Frames
+          </span>
+        )}
+        {doc.image && !video && (
           <>
             <span>
               {doc.crop.w} × {doc.crop.h} px

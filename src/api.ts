@@ -40,7 +40,9 @@ export const api = {
   captureRegion: (r: RegionRequest) => invoke<CaptureResult>("capture_region", { ...r }),
   captureScrollRegion: (r: RegionRequest) =>
     invoke<CaptureResult>("capture_scroll_region", { ...r }),
+  captureVideoRegion: (r: RegionRequest) => invoke<void>("capture_video_region", { ...r }),
   finishScroll: () => invoke<void>("finish_scroll"),
+  finishVideo: () => invoke<void>("finish_video"),
   getCaptureB64: () => invoke<string>("get_capture_b64"),
   copyImage: (b64: string) => invoke<void>("copy_image", { b64 }),
   pickSavePath: (name: string) => invoke<SaveTarget | null>("pick_save_path", { name }),

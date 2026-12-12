@@ -1,9 +1,12 @@
 mod capture;
 mod commands;
+mod cursor;
 mod scroll_capture;
+mod video_capture;
 
 use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
@@ -37,6 +40,30 @@ pub struct LuxState {
     pub scroll_abort: AtomicBool,
     /// Fertig-Signal für die laufende Scroll-Aufnahme (Enter/Hotkey).
     pub scroll_finish: AtomicBool,
+    /// Zustand der laufenden Video-Aufnahme. Steht in einem `Arc`, weil die
+    /// Aufnahme-Schleife in einem eigenen Thread läuft und darauf
+    /// zugreifen muss (während das Kommando darauf wartet).
+    pub video: Arc<VideoState>,
+}
+
+/// Steuersignale einer laufenden Video-Aufnahme.
+pub struct VideoState {
+    /// Läuft gerade eine Video-Aufnahme? (Hotkey meldet dann „beenden")
+    pub active: AtomicBool,
+    /// Abbruch-Signal (Esc → verwerfen, Datei wird gelöscht).
+    pub abort: AtomicBool,
+    /// Fertig-Signal (Enter/Hotkey → speichern).
+    pub finish: AtomicBool,
+}
+
+impl VideoState {
+    fn new() -> Self {
+        Self {
+            active: AtomicBool::new(false),
+            abort: AtomicBool::new(false),
+            finish: AtomicBool::new(false),
+        }
+    }
 }
 
 /// Ein im Hintergrund geladenes, signiertes Update.
@@ -87,6 +114,24 @@ pub fn save_settings<R: Runtime>(
     std::fs::write(&path, json).map_err(|e| format!("{e}"))
 }
 
+/// Aktion von Hotkey/Tray: Läuft eine Aufnahme, wird sie fertiggestellt –
+/// sonst startet eine neue Auswahl.
+pub fn trigger_capture<R: Runtime>(app: &tauri::AppHandle<R>) {
+    use std::sync::atomic::Ordering;
+    let state = app.state::<LuxState>();
+    if state.scroll_active.load(Ordering::SeqCst) {
+        state.scroll_finish.store(true, Ordering::SeqCst);
+        eprintln!("[LuxPic] Hotkey: Scroll-Aufnahme fertigstellen");
+        return;
+    }
+    if state.video.active.load(Ordering::SeqCst) {
+        state.video.finish.store(true, Ordering::SeqCst);
+        eprintln!("[LuxPic] Hotkey: Videoaufnahme beenden");
+        return;
+    }
+    start_capture(app);
+}
+
 /// Registriert einen globalen Hotkey mit Aufnahme-Handler.
 /// Fehler = ungültige Kombination oder bereits durch andere Belegung.
 pub fn register_hotkey<R: Runtime>(app: &tauri::AppHandle<R>, accel: &str) -> Result<(), String> {
@@ -95,7 +140,7 @@ pub fn register_hotkey<R: Runtime>(app: &tauri::AppHandle<R>, accel: &str) -> Re
         .on_shortcut(accel, move |app, _shortcut, event| {
             if event.state == ShortcutState::Pressed {
                 eprintln!("[LuxPic] Hotkey ausgeloest ({label})");
-                start_capture(app);
+                trigger_capture(app);
             }
         })
         .map_err(|e| format!("{e}"))
@@ -221,7 +266,7 @@ fn setup_tray<R: Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<()> {
         .menu(&menu)
         .show_menu_on_left_click(true)
         .on_menu_event(|app, event| match event.id().as_ref() {
-            "capture" => start_capture(app),
+            "capture" => trigger_capture(app),
             "show" => {
                 if let Some(win) = app.get_webview_window("main") {
                     let _ = win.show();
@@ -306,6 +351,7 @@ pub fn run() {
             scroll_active: AtomicBool::new(false),
             scroll_abort: AtomicBool::new(false),
             scroll_finish: AtomicBool::new(false),
+            video: Arc::new(VideoState::new()),
         })
         .setup(|app| {
             let handle = app.handle().clone();
@@ -359,7 +405,9 @@ pub fn run() {
             commands::cancel_capture,
             commands::capture_region,
             commands::capture_scroll_region,
+            commands::capture_video_region,
             commands::finish_scroll,
+            commands::finish_video,
             commands::get_capture_b64,
             commands::copy_image,
             commands::pick_save_path,

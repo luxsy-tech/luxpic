@@ -6,7 +6,13 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_global_shortcut::GlobalShortcutExt;
 
-use crate::{capture, scroll_capture, CaptureInfo, LuxState};
+use crate::{
+    capture,
+    cursor::CursorPainter,
+    scroll_capture,
+    video_capture::VideoRecorder,
+    CaptureInfo, LuxState, VideoState,
+};
 
 fn b64_err<E: std::fmt::Display>(e: E) -> String {
     format!("{e}")
@@ -62,14 +68,20 @@ pub async fn new_capture(app: AppHandle, state: State<'_, LuxState>) -> Result<(
         eprintln!("[LuxPic] Hotkey: Scroll-Aufnahme fertigstellen");
         return Ok(());
     }
+    if state.video.active.load(std::sync::atomic::Ordering::SeqCst) {
+        state.video.finish.store(true, std::sync::atomic::Ordering::SeqCst);
+        eprintln!("[LuxPic] Hotkey: Videoaufnahme beenden");
+        return Ok(());
+    }
     crate::start_capture(&app);
     Ok(())
 }
 
-/// Aufnahme abbrechen und Overlay verstecken (Esc: Scroll-Aufnahme verwerfen).
+/// Aufnahme abbrechen und Overlay verstecken (Esc: laufende Aufnahme verwerfen).
 #[tauri::command]
 pub async fn cancel_capture(app: AppHandle, state: State<'_, LuxState>) -> Result<(), String> {
     state.scroll_abort.store(true, std::sync::atomic::Ordering::SeqCst);
+    state.video.abort.store(true, std::sync::atomic::Ordering::SeqCst);
     crate::hide_overlay(&app);
     Ok(())
 }
@@ -79,6 +91,14 @@ pub async fn cancel_capture(app: AppHandle, state: State<'_, LuxState>) -> Resul
 #[tauri::command]
 pub async fn finish_scroll(state: State<'_, LuxState>) -> Result<(), String> {
     state.scroll_finish.store(true, std::sync::atomic::Ordering::SeqCst);
+    Ok(())
+}
+
+/// Laufende Video-Aufnahme beenden (Enter) – die Datei wird gespeichert
+/// und über „video:ready" an den Editor gemeldet.
+#[tauri::command]
+pub async fn finish_video(state: State<'_, LuxState>) -> Result<(), String> {
+    state.video.finish.store(true, std::sync::atomic::Ordering::SeqCst);
     Ok(())
 }
 
@@ -274,6 +294,208 @@ pub async fn capture_scroll_region(
     }
 
     Ok(result)
+}
+
+/// Ergebnis einer Video-Aufnahme (an den Editor gemeldet).
+#[derive(Serialize, Clone)]
+pub struct VideoResult {
+    pub path: String,
+    pub name: String,
+    pub width: u32,
+    pub height: u32,
+    pub seconds: f64,
+    pub frames: u64,
+}
+
+/// Video-Aufnahme (manuell): Im markierten Bereich wird mit 30 fps
+/// aufgenommen, jeder Frame enthält den Mauszeiger. Die Maus geht hindurch,
+/// damit in der Seite geklickt und gescrollt werden kann; der Rahmen liegt
+/// wie beim Scrollbild außerhalb der Region und ist deshalb nicht im Bild.
+/// Beenden: Enter/Hotkey („beenden"), Esc = verwerfen (Datei wird gelöscht).
+#[tauri::command]
+pub async fn capture_video_region(
+    app: AppHandle,
+    state: State<'_, LuxState>,
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    vw: f64,
+    vh: f64,
+) -> Result<(), String> {
+    let info = state
+        .overlay
+        .lock()
+        .unwrap()
+        .ok_or_else(|| "Aufnahme wurde nicht vorbereitet.".to_string())?;
+
+    if vw <= 0.0 || vh <= 0.0 || w <= 0.0 || h <= 0.0 {
+        return Err("Der Auswahlbereich ist leer.".into());
+    }
+
+    // CSS → physische Virtuell-Bildschirm-Koordinaten (wie capture_region)
+    let sx = info.w as f64 / vw;
+    let sy = info.h as f64 / vh;
+    let mut ax = (info.x as f64 + x * sx).round() as i32;
+    let mut ay = (info.y as f64 + y * sy).round() as i32;
+    let mut aw = (w * sx).round().max(1.0) as u32;
+    let mut ah = (h * sy).round().max(1.0) as u32;
+
+    ax = ax.clamp(info.x, info.x.saturating_add(info.w as i32).saturating_sub(1));
+    ay = ay.clamp(info.y, info.y.saturating_add(info.h as i32).saturating_sub(1));
+    aw = aw.min((info.x as i64 + info.w as i64 - ax as i64).max(1) as u32);
+    ah = ah.min((info.y as i64 + info.h as i64 - ay as i64).max(1) as u32);
+
+    // H.264 (YUV420) braucht gerade Maße – nach unten auf gerade runden.
+    aw &= !1;
+    ah &= !1;
+    if aw < 16 || ah < 16 {
+        return Err("Der Auswahlbereich ist zu klein für ein Video.".into());
+    }
+
+    // Status-Flags zurücksetzen (Enter/Hotkey = fertig, Esc = verwerfen)
+    state.video.abort.store(false, std::sync::atomic::Ordering::SeqCst);
+    state.video.finish.store(false, std::sync::atomic::Ordering::SeqCst);
+    state.video.active.store(true, std::sync::atomic::Ordering::SeqCst);
+
+    // Wie beim Scrollbild: Rahmen bleibt sichtbar (liegt außerhalb der
+    // Region), die Maus geht hindurch, damit in der Seite gearbeitet wird.
+    if let Some(win) = app.get_webview_window("overlay") {
+        let _ = win.set_ignore_cursor_events(true);
+    }
+
+    // Zeit, damit das Frontend den Rahmen umschaltet (250 ms wie beim Scrollbild).
+    tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+
+    // Aufnahme in einem eigenen Thread: Kodieren und Bildschirmzugriffe
+    // dürfen die Laufzeit nicht blockieren.
+    let video_state = state.video.clone();
+    let handle = app.clone();
+    let outcome =
+        tokio::task::spawn_blocking(move || video_loop(handle, video_state, ax, ay, aw, ah)).await;
+
+    state.video.active.store(false, std::sync::atomic::Ordering::SeqCst);
+    if let Some(win) = app.get_webview_window("overlay") {
+        let _ = win.set_ignore_cursor_events(false);
+    }
+
+    match outcome {
+        Ok(result) => {
+            if result.is_err() {
+                // Abbruch/Fehler: Auswahl wieder freigeben.
+                crate::show_overlay_window(&app);
+            }
+            result
+        }
+        Err(e) => {
+            crate::show_overlay_window(&app);
+            Err(format!("Aufnahme-Thread: {e}"))
+        }
+    }
+}
+
+/// Aufnahme-Schleife (läuft in einem Blocking-Thread): bis Enter/Hotkey
+/// Frames holen, Mauszeiger einzeichnen, kodieren und ins MP4 schreiben.
+fn video_loop(
+    app: AppHandle,
+    vs: std::sync::Arc<VideoState>,
+    ax: i32,
+    ay: i32,
+    aw: u32,
+    ah: u32,
+) -> Result<(), String> {
+    use std::sync::atomic::Ordering;
+    use std::time::{Duration, Instant};
+
+    const FPS: u64 = 30;
+
+    let monitors = xcap::Monitor::all().map_err(|e| format!("{e}"))?;
+    let dir = luxpic_dir(&app)?;
+    let name = format!(
+        "LuxPic_{}.mp4",
+        chrono::Local::now().format("%Y-%m-%d_%H-%M-%S-%3f")
+    );
+    let path = dir.join(&name);
+    let tmp = dir.join(format!("{name}.part"));
+
+    let outcome = (|| -> Result<(u64, u64), String> {
+        let mut rec = VideoRecorder::new(&tmp, aw, ah)?;
+        // Zeiger optional: ohne GDI läuft die Aufnahme trotzdem weiter.
+        let mut painter = match CursorPainter::new(aw, ah) {
+            Ok(p) => Some(p),
+            Err(e) => {
+                eprintln!("[LuxPic] Mauszeiger nicht verfügbar: {e}");
+                None
+            }
+        };
+
+        let start = Instant::now();
+        let interval = Duration::from_nanos(1_000_000_000 / FPS);
+        let mut next = start;
+        loop {
+            if vs.abort.load(Ordering::SeqCst) {
+                return Err("Aufnahme abgebrochen.".into());
+            }
+            if vs.finish.load(Ordering::SeqCst) {
+                break;
+            }
+            let now = Instant::now();
+            if now < next {
+                std::thread::sleep(next - now);
+            }
+            let t0 = Instant::now();
+            let mut frame = capture::capture_region_from(&monitors, ax, ay, aw, ah)?;
+            if let Some(p) = painter.as_mut() {
+                p.apply(&mut frame, ax, ay);
+            }
+            // Zeitstempel aus der Echtzeit: bleibt die Aufnahme hinterher,
+            // werden Frames übersprungen, das Video bleibt aber echtzeit-correct.
+            let pts = t0.duration_since(start).as_millis() as u64;
+            rec.push(&frame, pts)?;
+            next += interval;
+            if next < Instant::now() {
+                next = Instant::now();
+            }
+        }
+
+        let frames = rec.finish()?;
+        Ok((frames, start.elapsed().as_millis() as u64))
+    })();
+
+    match outcome {
+        Ok((frames, millis)) => {
+            std::fs::rename(&tmp, &path).map_err(|e| format!("Video speichern: {e}"))?;
+            eprintln!(
+                "[LuxPic] Video fertig: {name} ({frames} Frames, {} ms)",
+                millis
+            );
+
+            // Fertig: Overlay weg, Editor auf und Ergebnis melden.
+            crate::hide_overlay(&app);
+            if let Some(win) = app.get_webview_window("main") {
+                let _ = win.show();
+                let _ = win.unminimize();
+                let _ = win.set_focus();
+            }
+            let result = VideoResult {
+                path: path.to_string_lossy().into_owned(),
+                name,
+                width: aw,
+                height: ah,
+                seconds: millis as f64 / 1000.0,
+                frames,
+            };
+            if let Some(win) = app.get_webview_window("main") {
+                let _ = win.emit("video:ready", result);
+            }
+            Ok(())
+        }
+        Err(e) => {
+            // Abbruch oder Fehler: keine halbe Datei zurücklassen.
+            let _ = std::fs::remove_file(&tmp);
+            Err(e)
+        }
+    }
 }
 
 /// Manuelle Schleife: Der Nutzer scrollt selbst über den sichtbaren

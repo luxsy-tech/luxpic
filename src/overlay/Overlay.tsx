@@ -119,14 +119,17 @@ function applyMove(o: Sel, start: Pt, p: Pt): Sel {
   });
 }
 
+/** Aufnahme-Modus: Einzelbild, Scrollbild oder Video. */
+type Busy = null | "single" | "scroll" | "video";
+
 export default function Overlay() {
   const [sel, setSel] = useState<Sel | null>(null);
-  const [busy, setBusy] = useState<null | "single" | "scroll">(null);
+  const [busy, setBusy] = useState<Busy>(null);
   const [error, setError] = useState<string | null>(null);
   const dragRef = useRef<Drag | null>(null);
   const selRef = useRef<Sel | null>(null);
   selRef.current = sel;
-  const busyRef = useRef<null | "single" | "scroll">(null);
+  const busyRef = useRef<Busy>(null);
   busyRef.current = busy;
 
   // Neues Aufnahme-Event: Auswahl zurücksetzen
@@ -157,7 +160,7 @@ export default function Overlay() {
     void api.cancelCapture().catch(() => undefined);
   }, []);
 
-  const run = useCallback(async (s: Sel, mode: "single" | "scroll") => {
+  const run = useCallback(async (s: Sel, mode: Exclude<Busy, null>) => {
     if (busyRef.current) return;
     setBusy(mode);
     setError(null);
@@ -172,8 +175,11 @@ export default function Overlay() {
       };
       if (mode === "single") {
         await api.captureRegion(req);
-      } else {
+      } else if (mode === "scroll") {
         await api.captureScrollRegion(req);
+      } else {
+        // Läuft bis Enter/Hotkey (beenden) bzw. Esc (verwerfen).
+        await api.captureVideoRegion(req);
       }
       // Rust versteckt das Overlay bei Erfolg selbst.
       setSel(null);
@@ -199,6 +205,10 @@ export default function Overlay() {
           // Laufende Scroll-Aufnahme fertigstellen (Ergebnis übernehmen)
           e.preventDefault();
           void api.finishScroll().catch(() => undefined);
+        } else if (busyRef.current === "video") {
+          // Laufende Videoaufnahme beenden (Datei wird gespeichert)
+          e.preventDefault();
+          void api.finishVideo().catch(() => undefined);
         } else if (!busyRef.current && selRef.current) {
           e.preventDefault();
           void confirm(selRef.current);
@@ -309,6 +319,11 @@ export default function Overlay() {
   // unter-/oberhalb des Bereichs platzieren (so wie das Badge).
   const NEED = 58; // Textzeile + Abstand (geschätzte Höhe, konservativ)
   const vh = window.innerHeight;
+  // Nur wenn der Hinweis sicher AUSSERHALB der Region steht, darf er bei der
+  // Videoaufnahme mitlaufen – sonst wäre er im Bild (und es gibt beim Video
+  // keine Naht-Reparatur, die ihn entfernen könnte).
+  const hintOutside =
+    !sel || sel.y + sel.h + 10 + NEED <= vh || sel.y - 10 - NEED >= 0;
   const hintTop =
     !sel
       ? undefined
@@ -324,7 +339,9 @@ export default function Overlay() {
 
   return (
     <div
-      className={`ov-root ${busy ? "busy" : ""} ${busy === "scroll" ? "scrolling" : ""}`}
+      className={`ov-root ${busy ? "busy" : ""} ${
+        busy === "scroll" || busy === "video" ? "scrolling" : ""
+      }`}
       onPointerDown={onDown}
       onPointerMove={onMove}
       onPointerUp={onUp}
@@ -354,6 +371,8 @@ export default function Overlay() {
             {busy ? (
               busy === "scroll" ? (
                 "Scrollbild – jetzt selbst scrollen …"
+              ) : busy === "video" ? (
+                "Video wird aufgenommen … Enter/Hotkey = beenden"
               ) : (
                 "Wird aufgenommen …"
               )
@@ -377,6 +396,15 @@ export default function Overlay() {
                 >
                   Scrollbild
                 </button>
+                <button
+                  type="button"
+                  className="ov-accept ov-video"
+                  title="Bereich als Video aufnehmen (30 fps, mit Mauszeiger) – Enter oder Hotkey beendet die Aufnahme"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={() => void run(sel, "video")}
+                >
+                  Video
+                </button>
               </>
             )}
           </div>
@@ -390,10 +418,20 @@ export default function Overlay() {
         </div>
       )}
 
-      {!error && busy === "scroll" && (
+      {!error &&
+        (busy === "scroll" || (busy === "video" && hintOutside)) && (
         <div className="ov-hint" style={hintStyle}>
-          Selbst scrollen – <kbd>Enter</kbd> oder nochmal <kbd>Hotkey</kbd> = fertig
-          · <kbd>Esc</kbd> = verwerfen
+          {busy === "video" ? (
+            <>
+              Video aufnehmen – <kbd>Enter</kbd> oder nochmal <kbd>Hotkey</kbd> = beenden ·{" "}
+              <kbd>Esc</kbd> = verwerfen
+            </>
+          ) : (
+            <>
+              Selbst scrollen – <kbd>Enter</kbd> oder nochmal <kbd>Hotkey</kbd> = fertig ·{" "}
+              <kbd>Esc</kbd> = verwerfen
+            </>
+          )}
         </div>
       )}
 

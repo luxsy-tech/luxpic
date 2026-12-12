@@ -273,6 +273,45 @@ input[type="color"] {
   display: block;
 }
 
+/* --------------------------- Video-Vorschau -------------------------- */
+
+.video-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  align-items: center;
+  justify-content: center;
+  max-width: 100%;
+  max-height: 100%;
+  padding: 24px;
+}
+
+.video-wrap video {
+  display: block;
+  max-width: 100%;
+  max-height: calc(100vh - 230px);
+  background: #000;
+  border-radius: 8px;
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.07),
+    0 14px 48px rgba(0, 0, 0, 0.55);
+}
+
+.video-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  align-items: baseline;
+  justify-content: center;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.video-meta strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
 .text-editor {
   position: absolute;
   padding: 2px 5px;
@@ -465,13 +504,16 @@ input[type="color"] {
   background: var(--accent-strong);
 }
 
-/* Scrollbild: zweiter Button als Outline (gehört zum Aufnehmen-Bereich) */
-.ov-badge .ov-scroll {
+/* Scrollbild/Video: zweiter bzw. dritter Button als Outline
+   (gehören zum Aufnehmen-Bereich) */
+.ov-badge .ov-scroll,
+.ov-badge .ov-video {
   background: transparent;
   border: 1px solid var(--accent-strong);
 }
 
-.ov-badge .ov-scroll:hover {
+.ov-badge .ov-scroll:hover,
+.ov-badge .ov-video:hover {
   background: var(--accent);
   border-color: var(--accent);
 }

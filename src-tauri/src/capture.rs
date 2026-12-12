@@ -50,17 +50,31 @@ pub fn virtual_bounds() -> Result<Bounds, String> {
 /// Ein Bereich kann mehrere Monitore überspannen; die Teilstücke werden
 /// zu einem Bild zusammengesetzt (Lücken bleiben schwarz).
 pub fn capture_region_abs(x: i32, y: i32, w: u32, h: u32) -> Result<RgbaImage, String> {
+    let monitors = xcap::Monitor::all().map_err(err)?;
+    capture_region_from(&monitors, x, y, w, h)
+}
+
+/// Wie [`capture_region_abs`], aber mit bereits ermittelten Monitoren.
+///
+/// Beim Video (30 fps) würde `Monitor::all()` pro Frame zu lange dauern –
+/// die Liste wird einmalig vor der Aufnahme geholt und wiederverwendet.
+pub fn capture_region_from(
+    monitors: &[xcap::Monitor],
+    x: i32,
+    y: i32,
+    w: u32,
+    h: u32,
+) -> Result<RgbaImage, String> {
     if w == 0 || h == 0 {
         return Err("Der Auswahlbereich ist leer.".into());
     }
-    let monitors = xcap::Monitor::all().map_err(err)?;
     let mut out = vec![0u8; (w as usize) * (h as usize) * 4];
     let mut any = false;
 
     let x1 = x.saturating_add(w as i32);
     let y1 = y.saturating_add(h as i32);
 
-    for m in &monitors {
+    for m in monitors {
         let mx = m.x().map_err(err)?;
         let my = m.y().map_err(err)?;
         let mw = m.width().map_err(err)? as i32;
