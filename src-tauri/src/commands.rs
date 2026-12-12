@@ -464,8 +464,6 @@ fn record_video(
     use std::sync::atomic::Ordering;
     use std::time::{Duration, Instant};
 
-    const FPS: u64 = 30;
-
     let mut rec = VideoRecorder::new(tmp, aw, ah)?;
     // Zeiger optional: ohne GDI läuft die Aufnahme trotzdem weiter.
     let mut painter = match CursorPainter::new(aw, ah) {
@@ -477,7 +475,7 @@ fn record_video(
     };
 
     let start = Instant::now();
-    let interval = Duration::from_nanos(1_000_000_000 / FPS);
+    let interval = Duration::from_nanos(1_000_000_000 / crate::video_capture::VIDEO_FPS);
     let mut next = start;
     loop {
         if vs.abort.load(Ordering::SeqCst) {

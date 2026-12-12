@@ -17,12 +17,14 @@ use image::RgbaImage;
 use mp4::{
     AvcConfig, FourCC, MediaConfig, Mp4Config, Mp4Sample, Mp4Writer, TrackConfig, TrackType,
 };
-use openh264::encoder::{Encoder, EncoderConfig, FrameType};
+use openh264::encoder::{BitRate, Encoder, EncoderConfig, FrameRate, FrameType};
 use openh264::formats::{RGBSource, YUVBuffer};
 use openh264::{OpenH264API, Timestamp};
 
-/// Nominale Frame-Dauer bei 30 fps (ms) – für den ersten bzw. letzten Frame.
-pub const NOMINAL_FRAME_MS: u64 = 33;
+/// Ziel-Bildrate der Aufnahme.
+pub const VIDEO_FPS: u64 = 30;
+/// Nominale Frame-Dauer (ms) – für den ersten bzw. letzten Frame.
+pub const NOMINAL_FRAME_MS: u64 = 1000 / VIDEO_FPS;
 
 /// RGBA-Pixel des Frames als Quelle für den Encoder (volle Breite, ohne
 /// Zeilenabstand – die Puffer von xcap sind lückenlos).
@@ -111,9 +113,20 @@ impl VideoRecorder {
         )
         .map_err(|e| format!("MP4-Header: {e}"))?;
 
-        let encoder =
-            Encoder::with_api_config(OpenH264API::from_source(), EncoderConfig::new())
-                .map_err(|e| format!("Video-Encoder: {e}"))?;
+        // Encoder-Konfiguration: Die Vorgaben des Encoders sind für große
+        // Bildschirmregionen unbrauchbar (120 kbit/s, 0 fps, Frame-Skip erlaubt
+        // → der Encoder liefert bei großen Bildern leere Frames). Deshalb:
+        // Budget nach Bildfläche, feste Bildrate und KEIN Frame-Skip.
+        // (`usage_type` bleibt unangetastet – der Screen-Modus 3 wird vom
+        // mitgelieferten OpenH264 abgelehnt.)
+        let bitrate = (u64::from(width) * u64::from(height) * VIDEO_FPS / 16)
+            .clamp(1_000_000, 20_000_000) as u32;
+        let config = EncoderConfig::new()
+            .bitrate(BitRate::from_bps(bitrate))
+            .max_frame_rate(FrameRate::from_hz(VIDEO_FPS as f32))
+            .skip_frames(false);
+        let encoder = Encoder::with_api_config(OpenH264API::from_source(), config)
+            .map_err(|e| format!("Video-Encoder: {e}"))?;
 
         Ok(Self {
             encoder,
@@ -178,6 +191,14 @@ impl VideoRecorder {
             }
         }
         if bytes.is_empty() {
+            // Der Encoder darf einen Frame aus Rate-Control-Gründen leer
+            // lassen. Solange schon Bilder geschrieben wurden, wird dieser
+            // Frame übersprungen – die Zeitstempel bleiben echtzeit-correct,
+            // der Folgeframe dehnt die Dauer automatisch. Nur wenn noch gar
+            // kein Bild da ist, ist die Konfiguration kaputt → Abbruch.
+            if self.frames > 0 || self.pending.is_some() {
+                return Ok(());
+            }
             return Err("Encoder lieferte keine Bilddaten.".into());
         }
 
@@ -300,6 +321,43 @@ mod tests {
 
         assert!(VideoRecorder::new(&path, 641, 64).is_err(), "ungerade Breite");
         assert!(VideoRecorder::new(&path, 8, 8).is_err(), "zu klein");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// Regression: Bei großen Regionen darf der Encoder keine leeren Frames
+    /// liefern (Standard-Konfiguration produzierte nur120 kbit/s bei0 fps –
+    /// der Rate-Control hat Frames verworfen → „keine Bilddaten").
+    #[test]
+    fn grosse_bilder_liefern_keine_leeren_frames() {
+        let dir = std::env::temp_dir().join("luxpic_video_test");
+        std::fs::create_dir_all(&dir).expect("Temp-Verzeichnis");
+        let path = dir.join("large.mp4");
+        let _ = std::fs::remove_file(&path);
+
+        let (w, h) = (1280, 720);
+        let mut rec = VideoRecorder::new(&path, w, h).expect("Recorder");
+        for i in 0..8u32 {
+            // Bild mit echtem Inhalt (bewegtes Muster), nicht einfarbig
+            let frame = RgbaImage::from_fn(w, h, |x, y| {
+                image::Rgba([
+                    ((x / 8 + u32::from(i)) % 256) as u8,
+                    ((y / 8) % 256) as u8,
+                    60u8,
+                    255,
+                ])
+            });
+            rec.push(&frame, u64::from(i) * NOMINAL_FRAME_MS)
+                .expect("Großer Frame darf nicht leer sein");
+        }
+        let frames = rec.finish().expect("Abschluss");
+        assert_eq!(frames, 8, "alle Frames müssen geschrieben werden");
+
+        let bytes = std::fs::read(&path).expect("lesen");
+        assert!(
+            bytes.len() > 10_000,
+            "1280x720 sollte deutlich mehr als10 KB sein: {} Bytes",
+            bytes.len()
+        );
         let _ = std::fs::remove_file(&path);
     }
 
