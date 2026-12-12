@@ -274,6 +274,109 @@ pub fn correct_skip(acc: &RgbaImage, next: &RgbaImage, skip: u32) -> u32 {
     skip
 }
 
+/// Zeile `src_y` aus `src` nach Zeile `dst_y` in `dst` kopieren – genutzt,
+/// um eine verdeckte Zeile aus einem anderen Foto mit dem sauberen
+/// Seiteninhalt nachzuliefern.
+pub fn copy_row(src: &RgbaImage, src_y: u32, dst: &mut RgbaImage, dst_y: u32) {
+    if src_y >= src.height() || dst_y >= dst.height() {
+        return;
+    }
+    let cols = src.width().min(dst.width());
+    for x in 0..cols {
+        let p = *src.get_pixel(x, src_y);
+        dst.get_pixel_mut(x, dst_y).0 = p.0;
+    }
+}
+
+/// Anteil der Spalten, die an identischer Bildschirmposition exakt
+/// übereinstimmen (0..1). Ein fixiertes Element liefert hier einen hohen
+/// Wert – selbst wenn der Hintergrund darunter um die Scrollweite gewandert
+/// ist. Echter Inhalt wandert mit der Seite und stimmt spaltenweise fast nie
+/// exakt überein.
+fn same_column_fraction(a: &RgbaImage, a_y: u32, b: &RgbaImage, b_y: u32) -> f64 {
+    let cols = a.width().min(b.width());
+    if cols == 0 || a_y >= a.height() || b_y >= b.height() {
+        return 0.0;
+    }
+    let ab = a.as_raw();
+    let bb = b.as_raw();
+    let ao = a_y as usize * a.width() as usize * 4;
+    let bo = b_y as usize * b.width() as usize * 4;
+    let mut hit = 0u32;
+    for x in 0..cols as usize {
+        let i = ao + x * 4;
+        let j = bo + x * 4;
+        if ab[i].abs_diff(bb[j]) <= 12
+            && ab[i + 1].abs_diff(bb[j + 1]) <= 12
+            && ab[i + 2].abs_diff(bb[j + 2]) <= 12
+        {
+            hit += 1;
+        }
+    }
+    hit as f64 / cols as f64
+}
+
+/// Ergebnis der Suche nach fixierten Elementen in zwei aufeinanderfolgenden
+/// Fotos (Overlay-Hinweis, Sticky-Header, Browser-Tooltip, Werbung).
+#[derive(Default)]
+pub struct FixedRows {
+    /// Zeilen von `a`, die ein fixiertes Element zeigen – deren Seiteninhalt
+    /// wird beim Anhängen aus `b` nachgeliefert.
+    pub in_a: Vec<u32>,
+    /// Zeilen von `b`, die ein fixiertes Element zeigen – dürfen NICHT als
+    /// Quelle fürs Nachliefern dienen.
+    pub in_b: Vec<u32>,
+    /// Zeilen von `b`, die mit sehr guter Spaltenübereinstimmung zeigen,
+    /// dass dort ein fixiertes Element sitzt – Grundlage fürs Abschneiden
+    /// am Bildende, wenn kein Folgefoto mehr existiert.
+    pub cut_b: Vec<u32>,
+}
+
+/// Zeilen, die in beiden Fotos an der gleichen Bildschirmposition stehen,
+/// obwohl die Seite um `s` px gescrollt ist. Deren Seiteninhalt ist in dem
+/// jeweiligen Foto verdeckt – die saubere Entsprechung liegt im anderen Foto
+/// um `s` px versetzt.
+pub fn find_fixed_rows(a: &RgbaImage, b: &RgbaImage, s: u32) -> FixedRows {
+    /// Mindestanteil identischer Spalten (Elementbreite relativ zur Region).
+    const SAME_FRAC: f64 = 0.06;
+    /// Mindestunterschied zum echten Seiteninhalt (sonst nur Flächenton, der
+    /// zufällig gleich aussieht).
+    const PAGE_MIN: f64 = 12.0;
+
+    let mut out = FixedRows::default();
+
+    // a-Seite: nur Zeilen mit Seitenentsprechung in b (y >= s) – jüngere
+    // Zeilen können ohnehin nicht nachgeliefert werden.
+    for y in s..a.height() {
+        if same_column_fraction(a, y, b, y) < SAME_FRAC {
+            continue;
+        }
+        if row_diff(a, y, b, y - s) > PAGE_MIN {
+            out.in_a.push(y);
+        }
+    }
+
+    for y in 0..b.height() {
+        let frac = same_column_fraction(b, y, a, y);
+        if frac < SAME_FRAC {
+            continue;
+        }
+        if y + s < a.height() {
+            let page = row_diff(b, y, a, y + s);
+            if page > PAGE_MIN {
+                out.in_b.push(y);
+                out.cut_b.push(y);
+            }
+        } else {
+            // Kein Seitenvergleich möglich (b reicht weiter als a): Die
+            // Spaltenübereinstimmung allein entscheidet – echter Inhalt
+            // wandert mit der Seite und stimmt spaltenweise nicht exakt.
+            out.cut_b.push(y);
+        }
+    }
+    out
+}
+
 /// Nächstes Foto unter Berücksichtigung der Überlappung anhängen:
 /// Die ersten `skip` Zeilen von `next` sind bereits in `acc` enthalten.
 /// Repariert anschließend ein weißes Naht-Artefakt (1-px-Linie an der
@@ -556,5 +659,104 @@ mod tests {
         let (s, err) = find_scroll_offset(&a, &b);
         assert_eq!(s, scroll, "Scrollweite muss exakt sein (err={err:.2})");
         assert!(err < MATCH_MAX_ERR, "err={err:.2}");
+    }
+
+    /// Element an einer festen Bildschirmposition in BEIDE Fotos zeichnen
+    /// (z. B. den Overlay-Hinweis, der in jedes Foto mitfotografiert wird).
+    fn stamp_fixed(img: &mut RgbaImage, y0: u32, y1: u32, x0: u32, x1: u32) {
+        for y in y0..y1.min(img.height()) {
+            for x in x0..x1.min(img.width()) {
+                img.put_pixel(x, y, image::Rgba([46u8, 46, 46, 255]));
+            }
+        }
+    }
+
+    #[test]
+    fn fixierte_elemente_werden_in_beiden_fotos_erkannt() {
+        let full = pattern(300, 1200, 41);
+        let mut a = crop(&full, 0, 0, 300, 600); // Inhalt 0..600
+        let mut b = crop(&full, 0, 200, 300, 600); // Scrollweite 200
+        // Fixiertes Element an Bildschirmzeile 500..506 (nur mittig, wie ein
+        // Hinweis-Balken auf ansonsten hellem Grund) – beide Fotos zeigen es
+        // an derselben Stelle, nur der Seiteninhalt dahinter ist ein anderer.
+        stamp_fixed(&mut a, 500, 506, 60, 240);
+        stamp_fixed(&mut b, 500, 506, 60, 240);
+        // Zweites Element weiter oben (Bildschirmzeile 100..106): In `a`
+        // jünger als die Scrollweite – dort lässt sich nichts nachliefern,
+        // als Quellen-Sperre für `b` muss es aber erkennbar sein.
+        stamp_fixed(&mut a, 100, 106, 60, 240);
+        stamp_fixed(&mut b, 100, 106, 60, 240);
+
+        let fix = find_fixed_rows(&a, &b, 200);
+        for y in 500..506 {
+            assert!(
+                fix.in_a.contains(&y),
+                "a-Zeile {y} muss als fixiert gelten: {:?}",
+                fix.in_a
+            );
+            assert!(
+                fix.cut_b.contains(&y),
+                "b-Zeile {y} muss fürs Abschneiden markiert sein: {:?}",
+                fix.cut_b
+            );
+        }
+        for y in 100..106 {
+            assert!(
+                fix.in_b.contains(&y),
+                "b-Zeile {y} darf nicht als Quelle dienen: {:?}",
+                fix.in_b
+            );
+            assert!(fix.cut_b.contains(&y), "b-Zeile {y} fehlt in cut_b");
+        }
+        // Echter Inhalt wandert mit der Seite und darf nicht als fixiert gelten
+        for y in [250u32, 350] {
+            assert!(
+                !fix.in_a.contains(&y),
+                "Inhaltszeile {y} ist kein Element: {:?}",
+                fix.in_a
+            );
+            assert!(
+                !fix.in_b.contains(&y),
+                "Inhaltszeile {y} ist kein Element: {:?}",
+                fix.in_b
+            );
+            assert!(
+                !fix.cut_b.contains(&y),
+                "Inhaltszeile {y} darf nicht abgeschnitten werden: {:?}",
+                fix.cut_b
+            );
+        }
+    }
+
+    #[test]
+    fn copy_row_lieferet_seiteninhalt_nach() {
+        let full = pattern(200, 800, 42);
+        let mut acc = crop(&full, 0, 0, 200, 400);
+        let next = crop(&full, 0, 200, 200, 400);
+        // acc-Zeile 350 verdeckt (Element), die saubere Entsprechung ist
+        // in next an Zeile 350 - 200 = 150
+        stamp_fixed(&mut acc, 350, 356, 0, 200);
+        assert_ne!(acc.get_pixel(100, 350), next.get_pixel(100, 150));
+
+        copy_row(&next, 150, &mut acc, 350);
+        assert_eq!(
+            acc.get_pixel(100, 350),
+            next.get_pixel(100, 150),
+            "verdeckte Zeile muss den Seiteninhalt enthalten"
+        );
+        assert_eq!(
+            acc.get_pixel(100, 350),
+            full.get_pixel(100, 350),
+            "Seiteninhalt = Originalzeile"
+        );
+    }
+
+    #[test]
+    fn copy_row_ignoriert_unmoegliche_zeilen() {
+        let mut a = pattern(50, 20, 43);
+        let b = pattern(50, 20, 44);
+        copy_row(&b, 999, &mut a, 0); // Quelle existiert nicht
+        copy_row(&b, 0, &mut a, 999); // Ziel existiert nicht
+        assert_eq!(a.height(), 20, "Bild darf unveraendert bleiben");
     }
 }

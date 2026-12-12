@@ -307,6 +307,11 @@ async fn manual_scroll_loop(
     let mut total: u32 = 0;
     let mut steps: u32 = 0;
     let mut ticks: u32 = 0;
+    // Verdeckte (fixierte) Zeilen des zuletzt angehängten Fotos + dessen
+    // Skip – für das Abschneiden am Bildende, wenn kein Folgefoto mehr
+    // den sauberen Seiteninhalt liefern kann.
+    let mut last_fixed: Vec<u32> = Vec::new();
+    let mut last_skip: u32 = 0;
 
     while ticks < MAX_TICKS
         && steps < scroll_capture::MAX_STEPS
@@ -338,12 +343,52 @@ async fn manual_scroll_loop(
             break;
         }
 
+        // Fixierte Elemente (Overlay-Hinweis, Sticky-Header, Browser-Tooltip):
+        // In `prev` verdeckte Zeilen aus `next` nachliefern. Die Seite ist an
+        // dieser Stelle um `s` px weiter – die Quelle selbst ist nicht
+        // verdeckt, weil das Element in `next` um `s` px tiefer hängt.
+        let fix = scroll_capture::find_fixed_rows(&prev, &next, s);
+        let base_prev = acc.height().saturating_sub(prev.height());
+        for &y in &fix.in_a {
+            if y < s {
+                continue; // Seitenzeile liegt noch vor `next`s Anfang
+            }
+            let src = y - s;
+            if fix.in_b.contains(&src) {
+                continue; // Quelle selbst verdeckt
+            }
+            scroll_capture::copy_row(&next, src, &mut acc, base_prev + y);
+        }
+
         total += s;
         let mut skip = acc.height().saturating_sub(total);
         skip = scroll_capture::correct_skip(&acc, &next, skip);
         acc = scroll_capture::append_scrolled(&acc, &next, skip);
+        last_fixed = fix.cut_b;
+        last_skip = skip;
         prev = next;
         steps += 1;
+    }
+
+    // Letztes Foto: verdeckte Zeilen am Bildende abschneiden – für sie gibt
+    // es kein Folgefoto mehr, aus dem der saubere Seiteninhalt käme.
+    let h = prev.height();
+    if h > 0 && !last_fixed.is_empty() {
+        let base = acc.height().saturating_sub(h);
+        let mut y0 = h;
+        while y0 > 0 && last_fixed.contains(&(y0 - 1)) {
+            y0 -= 1;
+        }
+        if y0 < h && y0 >= last_skip && h - y0 <= 128 {
+            let keep = base + y0;
+            if keep > 0 && keep < acc.height() {
+                eprintln!(
+                    "[LuxPic] Scrollbild: {} Zeilen mit fixiertem Element am Ende abgeschnitten",
+                    h - y0
+                );
+                acc = image::imageops::crop_imm(&acc, 0, 0, acc.width(), keep).to_image();
+            }
+        }
     }
 
     Ok((acc, steps))

@@ -284,6 +284,33 @@ describe("Aufnahme-Overlay – Scrollbild", () => {
     expect(m.finishScroll).not.toHaveBeenCalled();
   });
 
+  it("Hinweis steht bei Bereich am unteren Rand ÜBERHALB der Region", () => {
+    // Früher ragte der Hinweis (position: bottom) in die Region – das
+    // Scrollbild hätte ihn bei jedem Anhängen als Balken mitfotografiert.
+    const vh = window.innerHeight;
+    render(<Overlay />);
+    const root = document.querySelector(".ov-root")!;
+    draw(root, 100, vh - 300, 500, vh - 60);
+
+    fireEvent.click(document.querySelector(".ov-scroll")!);
+
+    const hint = document.querySelector(".ov-hint")! as HTMLElement;
+    expect(hint.style.top).not.toBe("");
+    expect(parseFloat(hint.style.top) + 46).toBeLessThanOrEqual(vh - 300);
+  });
+
+  it("Hinweis steht bei Bereich oben UNTERHALB der Region", () => {
+    render(<Overlay />);
+    const root = document.querySelector(".ov-root")!;
+    draw(root, 100, 40, 500, 300);
+
+    fireEvent.click(document.querySelector(".ov-scroll")!);
+
+    const hint = document.querySelector(".ov-hint")! as HTMLElement;
+    expect(hint.style.top).not.toBe("");
+    expect(parseFloat(hint.style.top)).toBeGreaterThanOrEqual(300);
+  });
+
   it("Aufnehmen ruft NICHT die Scroll-Aufnahme", async () => {
     render(<Overlay />);
     const root = document.querySelector(".ov-root")!;

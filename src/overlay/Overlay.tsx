@@ -6,7 +6,7 @@
 //! (außerhalb des Rahmens) wählt einen neuen Bereich.
 
 import { listen } from "@tauri-apps/api/event";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { api } from "../api";
 
 interface Pt {
@@ -303,6 +303,25 @@ export default function Overlay() {
     ? `${Math.max(1, Math.round(sel.w * dpr))} × ${Math.max(1, Math.round(sel.h * dpr))} px`
     : "";
 
+  // Der Hinweis darf NICHT in die Aufnahme-Region ragen: Das Scrollbild
+  // fotografiert den Bereich mehrfach – ein überlappender Hinweis würde bei
+  // jedem Anhängen als schwarzer Balken an der Naht mitkopiert. Lieber
+  // unter-/oberhalb des Bereichs platzieren (so wie das Badge).
+  const NEED = 58; // Textzeile + Abstand (geschätzte Höhe, konservativ)
+  const vh = window.innerHeight;
+  const hintTop =
+    !sel
+      ? undefined
+      : sel.y + sel.h + 10 + NEED <= vh
+        ? sel.y + sel.h + 10 // unterhalb des Bereichs – außerhalb des Fotos
+        : sel.y - 10 - NEED >= 0
+          ? sel.y - 10 - NEED // oberhalb des Bereichs
+          : Math.max(0, vh - NEED); // Bereich füllt die Höhe → unten (Naht-Reparatur fängt das)
+  const hintStyle: CSSProperties | undefined =
+    hintTop !== undefined && sel
+      ? { left: sel.x + sel.w / 2, top: hintTop, bottom: "auto" }
+      : undefined;
+
   return (
     <div
       className={`ov-root ${busy ? "busy" : ""} ${busy === "scroll" ? "scrolling" : ""}`}
@@ -372,14 +391,14 @@ export default function Overlay() {
       )}
 
       {!error && busy === "scroll" && (
-        <div className="ov-hint">
+        <div className="ov-hint" style={hintStyle}>
           Selbst scrollen – <kbd>Enter</kbd> oder nochmal <kbd>Hotkey</kbd> = fertig
           · <kbd>Esc</kbd> = verwerfen
         </div>
       )}
 
       {!error && !busy && (
-        <div className="ov-hint">
+        <div className="ov-hint" style={hintStyle}>
           {sel ? (
             <>
               Innen ziehen = verschieben · Griffpunkte = Größe ·{" "}
