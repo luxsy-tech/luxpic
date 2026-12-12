@@ -404,11 +404,6 @@ fn video_loop(
     aw: u32,
     ah: u32,
 ) -> Result<(), String> {
-    use std::sync::atomic::Ordering;
-    use std::time::{Duration, Instant};
-
-    const FPS: u64 = 30;
-
     let monitors = xcap::Monitor::all().map_err(|e| format!("{e}"))?;
     let dir = luxpic_dir(&app)?;
     let name = format!(
@@ -418,57 +413,12 @@ fn video_loop(
     let path = dir.join(&name);
     let tmp = dir.join(format!("{name}.part"));
 
-    let outcome = (|| -> Result<(u64, u64), String> {
-        let mut rec = VideoRecorder::new(&tmp, aw, ah)?;
-        // Zeiger optional: ohne GDI läuft die Aufnahme trotzdem weiter.
-        let mut painter = match CursorPainter::new(aw, ah) {
-            Ok(p) => Some(p),
-            Err(e) => {
-                eprintln!("[LuxPic] Mauszeiger nicht verfügbar: {e}");
-                None
-            }
-        };
-
-        let start = Instant::now();
-        let interval = Duration::from_nanos(1_000_000_000 / FPS);
-        let mut next = start;
-        loop {
-            if vs.abort.load(Ordering::SeqCst) {
-                return Err("Aufnahme abgebrochen.".into());
-            }
-            if vs.finish.load(Ordering::SeqCst) {
-                break;
-            }
-            let now = Instant::now();
-            if now < next {
-                std::thread::sleep(next - now);
-            }
-            let t0 = Instant::now();
-            let mut frame = capture::capture_region_from(&monitors, ax, ay, aw, ah)?;
-            if let Some(p) = painter.as_mut() {
-                p.apply(&mut frame, ax, ay);
-            }
-            // Zeitstempel aus der Echtzeit: bleibt die Aufnahme hinterher,
-            // werden Frames übersprungen, das Video bleibt aber echtzeit-correct.
-            let pts = t0.duration_since(start).as_millis() as u64;
-            rec.push(&frame, pts)?;
-            next += interval;
-            if next < Instant::now() {
-                next = Instant::now();
-            }
-        }
-
-        let frames = rec.finish()?;
-        Ok((frames, start.elapsed().as_millis() as u64))
-    })();
+    let outcome = record_video(&vs, &monitors, &tmp, ax, ay, aw, ah);
 
     match outcome {
         Ok((frames, millis)) => {
             std::fs::rename(&tmp, &path).map_err(|e| format!("Video speichern: {e}"))?;
-            eprintln!(
-                "[LuxPic] Video fertig: {name} ({frames} Frames, {} ms)",
-                millis
-            );
+            eprintln!("[LuxPic] Video fertig: {name} ({frames} Frames, {millis} ms)");
 
             // Fertig: Overlay weg, Editor auf und Ergebnis melden.
             crate::hide_overlay(&app);
@@ -495,6 +445,130 @@ fn video_loop(
             let _ = std::fs::remove_file(&tmp);
             Err(e)
         }
+    }
+}
+
+/// Eigentliche Aufnahme: Frames holen, Mauszeiger einzeichnen, kodieren.
+/// Läuft bis `finish` gesetzt ist; bei `abort` wird verworfen (die Datei
+/// bleibt als `.part` liegen und wird von `video_loop` entfernt).
+/// Gibt `(Frames, Dauer in ms)` zurück.
+fn record_video(
+    vs: &VideoState,
+    monitors: &[xcap::Monitor],
+    tmp: &std::path::Path,
+    ax: i32,
+    ay: i32,
+    aw: u32,
+    ah: u32,
+) -> Result<(u64, u64), String> {
+    use std::sync::atomic::Ordering;
+    use std::time::{Duration, Instant};
+
+    const FPS: u64 = 30;
+
+    let mut rec = VideoRecorder::new(tmp, aw, ah)?;
+    // Zeiger optional: ohne GDI läuft die Aufnahme trotzdem weiter.
+    let mut painter = match CursorPainter::new(aw, ah) {
+        Ok(p) => Some(p),
+        Err(e) => {
+            eprintln!("[LuxPic] Mauszeiger nicht verfügbar: {e}");
+            None
+        }
+    };
+
+    let start = Instant::now();
+    let interval = Duration::from_nanos(1_000_000_000 / FPS);
+    let mut next = start;
+    loop {
+        if vs.abort.load(Ordering::SeqCst) {
+            return Err("Aufnahme abgebrochen.".into());
+        }
+        if vs.finish.load(Ordering::SeqCst) {
+            break;
+        }
+        let now = Instant::now();
+        if now < next {
+            std::thread::sleep(next - now);
+        }
+        let t0 = Instant::now();
+        let mut frame = capture::capture_region_from(monitors, ax, ay, aw, ah)?;
+        if let Some(p) = painter.as_mut() {
+            p.apply(&mut frame, ax, ay);
+        }
+        // Zeitstempel aus der Echtzeit: bleibt die Aufnahme hinterher, werden
+        // Frames übersprungen – das Video bleibt aber echtzeit-correct.
+        let pts = t0.duration_since(start).as_millis() as u64;
+        rec.push(&frame, pts)?;
+        next += interval;
+        if next < Instant::now() {
+            next = Instant::now();
+        }
+    }
+
+    let frames = rec.finish()?;
+    Ok((frames, start.elapsed().as_millis() as u64))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::Ordering;
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    /// Ende-zu-Ende ohne Oberfläche: Bildschirmbereich aufnehmen, Mauszeiger
+    /// einzeichnen, als MP4 schreiben – die komplette Kette der Video-Funktion.
+    #[test]
+    fn video_aufnahme_laeuft_end_to_end() {
+        // Monitore nur zur Positionsbestimmung holen – `xcap::Monitor` ist
+        // nicht Send und darf deshalb nicht in den Aufnahme-Thread wandern.
+        let Ok(monitors) = xcap::Monitor::all() else {
+            eprintln!("Kein Monitor verfügbar – Test übersprungen");
+            return;
+        };
+        let Some(first) = monitors.first() else {
+            eprintln!("Kein Monitor verfügbar – Test übersprungen");
+            return;
+        };
+        let (Ok(mx), Ok(my)) = (first.x(), first.y()) else {
+            eprintln!("Monitorposition nicht ermittelbar – Test übersprungen");
+            return;
+        };
+        let mw = first.width().unwrap_or(640) as i32;
+        let mh = first.height().unwrap_or(480) as i32;
+        // Bereich in der Monitormitte (320x200 sind gerade).
+        let ax = mx + (mw - 320).max(0) / 2;
+        let ay = my + (mh - 200).max(0) / 2;
+
+        let dir = std::env::temp_dir().join("luxpic_video_e2e");
+        std::fs::create_dir_all(&dir).expect("Temp-Verzeichnis");
+        let path = dir.join("e2e.mp4");
+        let _ = std::fs::remove_file(&path);
+
+        let vs = Arc::new(VideoState::new());
+        let worker = vs.clone();
+        let thread_path = path.clone();
+        let thread = std::thread::spawn(move || {
+            let monitors = xcap::Monitor::all().map_err(|e| format!("{e}"))?;
+            record_video(&worker, &monitors, &thread_path, ax, ay, 320, 200)
+        });
+
+        std::thread::sleep(Duration::from_millis(700));
+        vs.finish.store(true, Ordering::SeqCst);
+
+        let (frames, millis) = thread.join().expect("Aufnahme-Thread").expect("Aufnahme");
+        assert!(frames >= 5, "mindestens 5 Frames erwartet, bekam {frames}");
+        assert!(millis >= 500, "Dauer sollte ~700 ms betragen, war {millis} ms");
+
+        let bytes = std::fs::read(&path).expect("MP4 lesen");
+        assert!(bytes.len() > 2_000, "MP4 zu klein: {} Bytes", bytes.len());
+        assert_eq!(&bytes[4..8], b"ftyp", "MP4 beginnt mit ftyp");
+        let has = |needle: &[u8; 4]| bytes.windows(4).any(|w| w == needle);
+        assert!(has(b"moov"), "moov-Box fehlt");
+        assert!(has(b"mdat"), "mdat-Box fehlt");
+        assert!(has(b"avc1"), "avc1-Track fehlt");
+
+        let _ = std::fs::remove_file(&path);
     }
 }
 

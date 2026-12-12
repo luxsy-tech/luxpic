@@ -57,7 +57,7 @@ pub struct VideoState {
 }
 
 impl VideoState {
-    fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             active: AtomicBool::new(false),
             abort: AtomicBool::new(false),
