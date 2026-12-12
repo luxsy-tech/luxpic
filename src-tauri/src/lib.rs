@@ -3,6 +3,7 @@ mod commands;
 mod cursor;
 mod scroll_capture;
 mod video_capture;
+mod video_edit;
 
 use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
@@ -408,6 +409,7 @@ pub fn run() {
             commands::capture_video_region,
             commands::finish_scroll,
             commands::finish_video,
+            commands::export_video,
             commands::get_capture_b64,
             commands::copy_image,
             commands::pick_save_path,

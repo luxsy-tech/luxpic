@@ -34,6 +34,34 @@ export interface UpdateInfo {
   downloaded: boolean;
 }
 
+/** Ein aufgenommenes oder bearbeitetes Video (Vorschau im Editor). */
+export interface VideoInfo {
+  path: string;
+  name: string;
+  width: number;
+  height: number;
+  seconds: number;
+  frames: number;
+}
+
+/** Ausschnitt in Video-Pixeln (oben links + Größe). */
+export interface VideoCrop {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** Anfrage zum Schneiden/Zuschneiden eines Videos. */
+export interface VideoExportRequest {
+  input: string;
+  /** Anfang in Millisekunden. */
+  start: number;
+  /** Ende in Millisekunden. */
+  end: number;
+  crop: VideoCrop | null;
+}
+
 export const api = {
   newCapture: () => invoke<void>("new_capture"),
   cancelCapture: () => invoke<void>("cancel_capture"),
@@ -43,6 +71,7 @@ export const api = {
   captureVideoRegion: (r: RegionRequest) => invoke<void>("capture_video_region", { ...r }),
   finishScroll: () => invoke<void>("finish_scroll"),
   finishVideo: () => invoke<void>("finish_video"),
+  exportVideo: (req: VideoExportRequest) => invoke<VideoInfo>("export_video", { req }),
   getCaptureB64: () => invoke<string>("get_capture_b64"),
   copyImage: (b64: string) => invoke<void>("copy_image", { b64 }),
   pickSavePath: (name: string) => invoke<SaveTarget | null>("pick_save_path", { name }),

@@ -572,6 +572,77 @@ mod tests {
     }
 }
 
+/// Anfrage zum Schneiden/Zuschneiden eines Videos.
+#[derive(serde::Deserialize)]
+pub struct VideoExportRequest {
+    pub input: String,
+    /// Anfang in Millisekunden.
+    pub start: u64,
+    /// Ende in Millisekunden.
+    pub end: u64,
+    pub crop: Option<crate::video_edit::CropRect>,
+}
+
+/// Video schneiden und/oder zuschneiden und als neue Datei speichern.
+///
+/// Fortschritt über „video:progress" (0..100), Ergebnis über „video:ready" –
+/// die Vorschau wechselt danach automatisch auf die neue Datei. Die
+/// Ursprungsdatei bleibt unverändert.
+#[tauri::command]
+pub async fn export_video(app: AppHandle, req: VideoExportRequest) -> Result<VideoResult, String> {
+    let input = std::path::PathBuf::from(&req.input);
+    if !input.is_file() {
+        return Err("Die Video-Datei wurde nicht gefunden.".into());
+    }
+    let dir = luxpic_dir(&app)?;
+    let name = format!(
+        "LuxPic_{}_geschnitten.mp4",
+        chrono::Local::now().format("%Y-%m-%d_%H-%M-%S-%3f")
+    );
+    let out = dir.join(&name);
+    let out_thread = out.clone();
+
+    let handle = app.clone();
+    let progress = move |v: f32| {
+        if let Some(win) = handle.get_webview_window("main") {
+            let _ = win.emit("video:progress", (v * 100.0).round() as u32);
+        }
+    };
+
+    // Kodieren ist rechenintensiv → eigener Thread, damit die Oberfläche
+    // reagieren und den Fortschritt anzeigen kann.
+    let outcome = tokio::task::spawn_blocking(move || {
+        crate::video_edit::export_video(
+            &input,
+            &out_thread,
+            req.start,
+            req.end,
+            req.crop,
+            progress,
+        )
+    })
+    .await
+    .map_err(|e| format!("Export-Thread: {e}"))?;
+    let info = outcome?;
+
+    let result = VideoResult {
+        path: out.to_string_lossy().into_owned(),
+        name,
+        width: info.width,
+        height: info.height,
+        seconds: crate::video_edit::video_duration_ms(&out) as f64 / 1000.0,
+        frames: info.frames,
+    };
+    eprintln!(
+        "[LuxPic] Video exportiert: {} ({} Frames, {}x{})",
+        result.name, result.frames, result.width, result.height
+    );
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.emit("video:ready", result.clone());
+    }
+    Ok(result)
+}
+
 /// Manuelle Schleife: Der Nutzer scrollt selbst über den sichtbaren
 /// Bereich; alle `TICK_MS` wird fotografiert und bei Inhaltänderung
 /// angehängt. Läuft, bis Enter/Hotkey „fertig" meldet (`scroll_finish`),

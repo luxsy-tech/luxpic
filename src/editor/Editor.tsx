@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { convertFileSrc } from "@tauri-apps/api/core";
-import { api, type CaptureResult, type UpdateInfo } from "../api";
+import { api, type CaptureResult, type UpdateInfo, type VideoInfo } from "../api";
 import type { Annotation, Crop, Doc, DocImage, HistoryTab, Rect, Snapshot, TextEditState, ToolId } from "../types";
 import { uid } from "../types";
 import {
@@ -20,6 +20,7 @@ import {
   translate,
 } from "./render";
 import Toolbar, { type HistoryUi } from "./Toolbar";
+import VideoTools from "./VideoTools";
 import SettingsDialog from "./Settings";
 import PasteDialog, { type PasteMode } from "./PasteDialog";
 import HotkeyChips from "../HotkeyChips";
@@ -44,16 +45,6 @@ function historyLabel(name: string): string {
   const m = /_(\d{2})-(\d{2})-(\d{2})(?:-\d+)?$/.exec(name);
   const time = m ? `${m[1]}:${m[2]}:${m[3]}` : name;
   return name.includes("Kombi") ? `Kombi ${time}` : time;
-}
-
-/** Ein aufgenommenes Video (Vorschau im Editor). */
-interface VideoInfo {
-  path: string;
-  name: string;
-  width: number;
-  height: number;
-  seconds: number;
-  frames: number;
 }
 
 interface Pt {
@@ -1515,20 +1506,11 @@ export default function Editor() {
       <div className="content" ref={containerRef}>
         {video ? (
           <div className="video-wrap">
-            <video
-              key={video.path}
-              controls
-              preload="metadata"
-              src={videoUrl}
+            <VideoTools
+              video={video}
+              url={videoUrl}
               onError={() => void loadVideoFallback()}
             />
-            <div className="video-meta">
-              <strong>{video.name}</strong>
-              <span>
-                {video.width} × {video.height} px · {video.seconds.toFixed(1)} s ·{" "}
-                {video.frames} Frames
-              </span>
-            </div>
           </div>
         ) : doc.image ? (
           <div className="canvas-wrap" style={{ width: canvasW, height: canvasH }}>
