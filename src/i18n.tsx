@@ -10,6 +10,7 @@
 //! echte React-Knoten zurück (für Tastaturhinweise).
 
 import { useEffect, useReducer, type ReactNode } from "react";
+import { emit, listen } from "@tauri-apps/api/event";
 
 export type Lang = "de" | "en" | "es";
 
@@ -35,23 +36,60 @@ export function detectLang(locale: string): Lang {
 }
 
 const STORAGE_KEY = "luxpic.lang";
+const LANG_EVENT = "lang:changed";
 
 let current: Lang = "de";
 const listeners = new Set<() => void>();
+let syncStarted = false;
 
-/** Gespeicherte Wahl übernehmen (oder Systemsprache) – einmalig beim Start. */
-export function initLang(): void {
+/** Aus dem lokalen Speicher (oder der Systemsprache) übernehmen. */
+function applyStored(): boolean {
   let stored: string | null = null;
   try {
     stored = localStorage.getItem(STORAGE_KEY);
   } catch {
     /* z. B. blockierter Speicher */
   }
-  if (stored === "de" || stored === "en" || stored === "es") {
-    current = stored;
-    return;
+  const next =
+    stored === "de" || stored === "en" || stored === "es"
+      ? stored
+      : detectLang(typeof navigator === "undefined" ? "de" : navigator.language || "de");
+  if (next !== current) {
+    current = next;
+    return true;
   }
-  current = detectLang(typeof navigator === "undefined" ? "de" : navigator.language || "de");
+  return false;
+}
+
+/** Sprachwahl aus dem lokalen Speicher übernehmen – beim Start jedes Fensters. */
+export function initLang(): void {
+  if (applyStored()) {
+    listeners.forEach((l) => l());
+  }
+  if (syncStarted) return;
+  syncStarted = true;
+  // Der Auswahl-Overlay ist ein EIGENES Fenster: Sprachwechsel aus dem
+  // Editor per Ereignis weitergeben, damit beide Fenster nachziehen.
+  try {
+    listen<string>(LANG_EVENT, (e) => {
+      const l = e.payload;
+      if ((l === "de" || l === "en" || l === "es") && l !== current) {
+        current = l;
+        listeners.forEach((fn) => fn());
+      }
+    })
+      .then(() => undefined)
+      .catch(() => undefined);
+  } catch {
+    /* ohne Tauri (Tests) gibt es keinen Ereignis-Kanal */
+  }
+}
+
+/** Erneut aus dem Speicher lesen – z. B. wenn das Overlay sichtbar wird. */
+export function refreshLang(): void {
+  if (applyStored()) {
+    listeners.forEach((l) => l());
+  }
 }
 
 export function getLang(): Lang {
@@ -67,6 +105,7 @@ export function setLang(lang: Lang): void {
     /* egal */
   }
   listeners.forEach((l) => l());
+  broadcast(lang);
 }
 
 export function subscribeLang(fn: () => void): () => void {
@@ -83,6 +122,16 @@ export function resetLang(): void {
   }
   initLang();
   listeners.forEach((l) => l());
+  broadcast(current);
+}
+
+/** Sprachwechsel an alle Fenster melden (Editor ⇄ Auswahl-Overlay). */
+function broadcast(lang: Lang): void {
+  try {
+    void emit(LANG_EVENT, lang)?.catch?.(() => undefined);
+  } catch {
+    /* ohne Tauri (Tests) gibt es keinen Ereignis-Kanal */
+  }
 }
 
 /** BCP-47-Tag für Datum/Zeit (z. B. "de-DE"). */

@@ -8,7 +8,7 @@
 import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { api } from "../api";
-import { useT, tNodes, tErr } from "../i18n";
+import { useT, tNodes, tErr, refreshLang } from "../i18n";
 
 interface Pt {
   x: number;
@@ -143,6 +143,9 @@ export default function Overlay() {
       setBusy(null);
       setError(null);
       dragRef.current = null;
+      // Sprachwahl übernehmen – das Overlay ist ein eigenes Fenster und
+      // bekommt Sprachwechsel aus dem Editor nur über den lokalen Speicher mit.
+      refreshLang();
     })
       .then((u) => {
         if (dead) u();
