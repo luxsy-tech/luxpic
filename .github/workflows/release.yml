@@ -107,8 +107,6 @@ jobs:
           path: |
             src-tauri/target/release/bundle/nsis/*.exe
             src-tauri/target/release/bundle/nsis/*.sig
-            src-tauri/target/release/bundle/msi/*.msi
-            src-tauri/target/release/bundle/msi/*.sig
             src-tauri/target/release/bundle/appimage/LuxPic*.AppImage
             src-tauri/target/release/bundle/appimage/LuxPic*.sig
             src-tauri/target/release/bundle/deb/*.deb
