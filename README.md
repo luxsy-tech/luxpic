@@ -1,7 +1,7 @@
 # LuxPic
 
 Bildschirmbereich per Tastenkombination aufnehmen und direkt im Editor bearbeiten –
-ähnlich zu Snagit, als leichte Desktop-App mit **Tauri 2** (Rust-Backend + React-Frontend).
+als leichte Desktop-App mit **Tauri 2** (Rust-Backend + React-Frontend).
 
 ## Funktionsweise
 
