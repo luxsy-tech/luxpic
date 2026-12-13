@@ -25,6 +25,7 @@ import SettingsDialog from "./Settings";
 import PasteDialog, { type PasteMode } from "./PasteDialog";
 import HotkeyChips from "../HotkeyChips";
 import { accelToDisplay } from "../hotkey";
+import { useT, tErr, localeTag, type TranslationKey } from "../i18n";
 import { IconCamera, IconOpen } from "./Icons";
 
 const EMPTY_DOC: Doc = { image: null, crop: { x: 0, y: 0, w: 0, h: 0 }, annotations: [] };
@@ -33,7 +34,7 @@ const EMPTY_DOC: Doc = { image: null, crop: { x: 0, y: 0, w: 0, h: 0 }, annotati
 const MAX_TABS = 12;
 
 function timeLabel(t: number): string {
-  return new Date(t).toLocaleTimeString("de-DE", {
+  return new Date(t).toLocaleTimeString(localeTag(), {
     hour: "2-digit",
     minute: "2-digit",
     second: "2-digit",
@@ -86,19 +87,19 @@ interface Style {
   strength: number;
 }
 
-const TOOL_HINTS: Record<ToolId, string> = {
-  select: "Klicken: auswählen · Ziehen: verschieben · Entf/Rücktaste: löschen · Doppelklick: Text bearbeiten",
-  arrow: "Ziehen: Pfeil von Start zur Spitze",
-  pen: "Ziehen: freihand zeichnen",
-  line: "Ziehen: Linie zeichnen",
-  rect: "Ziehen: Rechteck zeichnen",
-  ellipse: "Ziehen: Ellipse zeichnen",
-  highlight: "Ziehen: Textbereich hervorheben",
-  text: "Klicken: Text einfügen",
-  marker: "Klicken: nummerierte Markierung setzen",
-  blur: "Ziehen: Bereich unscharf machen",
-  blackout: "Ziehen: Bereich schwärzen",
-  crop: "Ziehen: Ausschnitt wählen · Enter anwenden · Esc abbrechen",
+const TOOL_HINTS: Record<ToolId, TranslationKey> = {
+  select: "toolHint.select",
+  arrow: "toolHint.arrow",
+  pen: "toolHint.pen",
+  line: "toolHint.line",
+  rect: "toolHint.rect",
+  ellipse: "toolHint.ellipse",
+  highlight: "toolHint.highlight",
+  text: "toolHint.text",
+  marker: "toolHint.marker",
+  blur: "toolHint.blur",
+  blackout: "toolHint.blackout",
+  crop: "toolHint.crop",
 };
 
 const KEY_TOOLS: Record<string, ToolId> = {
@@ -119,6 +120,7 @@ const KEY_TOOLS: Record<string, ToolId> = {
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(v, hi));
 
 export default function Editor() {
+  const t = useT();
   const [doc, setDoc] = useState<Doc>(EMPTY_DOC);
   const [tool, setTool] = useState<ToolId>("arrow");
   const [color, setColor] = useState("#ff3b30");
@@ -250,7 +252,7 @@ export default function Editor() {
           setTextEdit(null);
           setTool((t) => (t === "select" ? "arrow" : t));
         }
-        showToast(`Verlauf geladen: ${hist.length} Screenshots`);
+        showToast(t("ed.historyLoaded", { n: hist.length }));
       } catch (e) {
         void api.log(`history-load: ${String(e)}`);
       }
@@ -321,7 +323,7 @@ export default function Editor() {
           if (dead || !info) return;
           setUpdateInfo(info);
           setSettingsOpen(true);
-          showToast(`Update verfügbar: Version ${info.version}`);
+          showToast(t("ed.updateAvailable", { v: info.version }));
         })
         .catch((e) => void api.log(`update-check: ${String(e)}`));
     }, 6000);
@@ -430,12 +432,12 @@ export default function Editor() {
         const img = new Image();
         img.onload = () => {
           addTab(img, img.naturalWidth, img.naturalHeight);
-          showToast(`Screenshot geladen (${img.naturalWidth} × ${img.naturalHeight})`);
+          showToast(t("ed.screenshotLoaded", { w: img.naturalWidth, h: img.naturalHeight }));
         };
-        img.onerror = () => showToast("Screenshot konnte nicht geladen werden.");
+        img.onerror = () => showToast(t("ed.screenshotFailed"));
         img.src = `data:image/png;base64,${b64}`;
       } catch (e) {
-        showToast(typeof e === "string" ? e : String(e));
+        showToast(tErr(typeof e === "string" ? e : String(e)));
       }
       void result;
     },
@@ -466,10 +468,10 @@ export default function Editor() {
         .catch((e) => void api.log(`listen ${evt}: ${e}`));
     };
     reg<CaptureResult>("capture:ready", (p) => void loadCapture(p));
-    reg<string>("capture:error", (msg) => showToast(msg));
+    reg<string>("capture:error", (msg) => showToast(tErr(msg)));
     reg<VideoInfo>("video:ready", (p) => {
       setVideo(p);
-      showToast(`Video gespeichert: ${p.name}`);
+      showToast(t("ed.videoSaved", { name: p.name }));
     });
     return () => {
       dead = true;
@@ -795,7 +797,7 @@ export default function Editor() {
     });
     setSel(null);
     resetBlurCache();
-    showToast(`Zugeschnitten: ${r.w} × ${r.h} px`);
+    showToast(t("ed.cropped", { w: r.w, h: r.h }));
   };
 
   /* -------------------------- Zeiger-Events -------------------------- */
@@ -1143,7 +1145,7 @@ export default function Editor() {
   };
 
   const newCapture = () => {
-    void api.newCapture().catch((e) => showToast(typeof e === "string" ? e : String(e)));
+    void api.newCapture().catch((e) => showToast(tErr(typeof e === "string" ? e : String(e))));
   };
 
   const openImage = async () => {
@@ -1154,12 +1156,12 @@ export default function Editor() {
       const img = new Image();
       img.onload = () => {
         addTab(img, img.naturalWidth, img.naturalHeight);
-        showToast("Bild geöffnet");
+        showToast(t("ed.opened"));
       };
-      img.onerror = () => showToast("Das Bild konnte nicht geladen werden.");
+      img.onerror = () => showToast(t("ed.openFailed"));
       img.src = `data:${target.mime};base64,${b64}`;
     } catch (e) {
-      showToast(typeof e === "string" ? e : String(e));
+      showToast(tErr(typeof e === "string" ? e : String(e)));
     }
   };
 
@@ -1223,23 +1225,21 @@ export default function Editor() {
     }
 
     addTab(out, W, H, `Kombination (${parts.length})`);
-    showToast(`Kombination erstellt: ${W} × ${H} px aus ${parts.length} Screenshots`);
+    showToast(t("ed.combined", { w: W, h: H, n: parts.length }));
     // Dauerhaft im Verlauf ablegen (Pictures\LuxPic)
     void (async () => {
       try {
         const b64 = await toB64(out, "image/png");
         await api.saveToHistory(b64);
       } catch (e) {
-        showToast(
-          `Kombination konnte nicht im Verlauf gespeichert werden: ${typeof e === "string" ? e : String(e)}`,
-        );
+        showToast(t("ed.combineFailed", { e: tErr(typeof e === "string" ? e : String(e)) }));
       }
     })();
   };
 
   const toB64 = async (canvas: HTMLCanvasElement, type: string, quality?: number): Promise<string> => {
     const blob = await new Promise<Blob | null>((res) => canvas.toBlob(res, type, quality));
-    if (!blob) throw new Error("Das Bild konnte nicht kodiert werden.");
+    if (!blob) throw new Error(t("err.imageCreate"));
     const buf = new Uint8Array(await blob.arrayBuffer());
     let binary = "";
     const chunk = 0x8000;
@@ -1255,9 +1255,9 @@ export default function Editor() {
       if (!c) return;
       const b64 = await toB64(c, "image/png");
       await api.copyImage(b64);
-      showToast("In die Zwischenablage kopiert");
+      showToast(t("ed.copied"));
     } catch (e) {
-      showToast(typeof e === "string" ? e : String(e));
+      showToast(tErr(typeof e === "string" ? e : String(e)));
     }
   };
 
@@ -1270,7 +1270,7 @@ export default function Editor() {
     try {
       const clip = await api.readClipboardImage();
       if (!clip) {
-        showToast("Die Zwischenablage enthält kein Bild.");
+        showToast(t("ed.noClipboardImage"));
         return;
       }
       const img = new Image();
@@ -1280,16 +1280,13 @@ export default function Editor() {
           setPastePending(img);
         } else {
           addTab(img, img.naturalWidth, img.naturalHeight);
-          showToast(
-            `Aus der Zwischenablage eingefügt (${img.naturalWidth} × ${img.naturalHeight})`,
-          );
+          showToast(t("ed.pasted", { w: img.naturalWidth, h: img.naturalHeight }));
         }
       };
-      img.onerror = () =>
-        showToast("Das Bild aus der Zwischenablage konnte nicht geladen werden.");
+      img.onerror = () => showToast(t("ed.pasteFailed"));
       img.src = `data:image/png;base64,${clip.b64}`;
     } catch (e) {
-      showToast(typeof e === "string" ? e : String(e));
+      showToast(tErr(typeof e === "string" ? e : String(e)));
     }
   };
 
@@ -1349,7 +1346,7 @@ export default function Editor() {
     resetBlurCache();
     setSel(null);
     showToast(
-      `${mode === "below" ? "Unten" : "Oben"} eingefügt (${oldW} × ${newH} px) – Strg+Z macht rückgängig`,
+      t(mode === "below" ? "ed.pastedBelow" : "ed.pastedAbove", { w: oldW, h: newH }),
     );
   };
 
@@ -1393,11 +1390,7 @@ export default function Editor() {
     }));
     setTool("select");
     setSel(id);
-    showToast(
-      s < 1
-        ? "Bild eingefügt (verkleinert) – jetzt mit der Maus verschieben"
-        : "Bild eingefügt – jetzt mit der Maus verschieben",
-    );
+    showToast(t(s < 1 ? "ed.insertedScaled" : "ed.inserted"));
   };
 
   const defaultFileName = () => {
@@ -1419,9 +1412,9 @@ export default function Editor() {
       const b64 = await toB64(c, jpg ? "image/jpeg" : "image/png", 0.92);
       await api.write(target.path, b64);
       const short = target.path.split(/[\\/]/).pop() ?? target.path;
-      showToast(`Gespeichert: ${short}`);
+      showToast(t("ed.saved", { name: short }));
     } catch (e) {
-      showToast(typeof e === "string" ? e : String(e));
+      showToast(tErr(typeof e === "string" ? e : String(e)));
     }
   };
 
@@ -1530,7 +1523,7 @@ export default function Editor() {
                 autoFocus
                 spellCheck={false}
                 value={textEdit.text}
-                placeholder="Text eingeben …"
+                placeholder={t("ed.textPlaceholder")}
                 style={{
                   left: textEdit.x * scale,
                   top: textEdit.y * scale,
@@ -1572,16 +1565,16 @@ export default function Editor() {
               <div className="logo">
                 Lux<span>Pic</span>
               </div>
-              <p>Bildschirmbereich aufnehmen und direkt bearbeiten.</p>
+              <p>{t("ed.tagline")}</p>
               <div className="empty-actions">
                 <button type="button" className="tbtn primary big" onClick={newCapture}>
                   <IconCamera size={20} />
-                  <span>Screenshot aufnehmen</span>
+                  <span>{t("ed.capture")}</span>
                   <HotkeyChips accel={hotkey} className="hotkeys" />
                 </button>
                 <button type="button" className="tbtn big" onClick={() => void openImage()}>
                   <IconOpen size={20} />
-                  <span>Bild öffnen …</span>
+                  <span>{t("ed.openImage")}</span>
                 </button>
               </div>
               <p className="hint">
@@ -1614,15 +1607,15 @@ export default function Editor() {
       <footer className="statusbar">
         <span className="status-tool">
           {video
-            ? `Video · ${video.name}`
+            ? t("ed.statusVideo", { name: video.name })
             : doc.image
-              ? `${labelOf(tool)} · ${TOOL_HINTS[tool]}`
-              : "Bereit"}
+              ? `${t(labelOf(tool))} · ${t(TOOL_HINTS[tool])}`
+              : t("ed.ready")}
         </span>
         <span className="spacer" />
         {video && (
           <span>
-            {video.width} × {video.height} px · {video.frames} Frames
+            {t("ed.statusVideoMeta", { w: video.width, h: video.height, n: video.frames })}
           </span>
         )}
         {doc.image && !video && (
@@ -1630,11 +1623,11 @@ export default function Editor() {
             <span>
               {doc.crop.w} × {doc.crop.h} px
             </span>
-            <span className="zoom-group" role="group" aria-label="Zoom">
+            <span className="zoom-group" role="group" aria-label={t("ed.zoom")}>
               <button
                 type="button"
                 className="tbtn tiny"
-                title="Kleiner (Mausrad über dem Bild)"
+                title={t("ed.zoomOut")}
                 onClick={() => zoomBy(1 / 1.25)}
               >
                 −
@@ -1642,7 +1635,7 @@ export default function Editor() {
               <button
                 type="button"
                 className="tbtn tiny zoom-value"
-                title="Auf Anpassen zurücksetzen"
+                title={t("ed.zoomReset")}
                 onClick={() => setZoom("fit")}
               >
                 {Math.round(scale * 100)} %
@@ -1650,7 +1643,7 @@ export default function Editor() {
               <button
                 type="button"
                 className="tbtn tiny"
-                title="Größer (Mausrad über dem Bild)"
+                title={t("ed.zoomIn")}
                 onClick={() => zoomBy(1.25)}
               >
                 +
@@ -1659,7 +1652,7 @@ export default function Editor() {
           </>
         )}
         <span className="hotkey-note">
-          <HotkeyChips accel={hotkey} className="chips" /> Neue Aufnahme
+          <HotkeyChips accel={hotkey} className="chips" /> {t("ed.hotkeyNote")}
         </span>
       </footer>
 
@@ -1673,7 +1666,7 @@ export default function Editor() {
         onClose={() => setSettingsOpen(false)}
         onSaved={(a) => {
           setHotkey(a);
-          showToast(`Hotkey geändert: ${accelToDisplay(a)}`);
+          showToast(t("ed.hotkeyChanged", { accel: accelToDisplay(a) }));
         }}
       />
 
@@ -1689,21 +1682,21 @@ export default function Editor() {
   );
 }
 
-const LABELS: Record<ToolId, string> = {
-  select: "Auswählen",
-  arrow: "Pfeil",
-  pen: "Freihand",
-  line: "Linie",
-  rect: "Rechteck",
-  ellipse: "Ellipse",
-  highlight: "Hervorheben",
-  text: "Text",
-  marker: "Nummerierung",
-  blur: "Unschärfe",
-  blackout: "Schwärzen",
-  crop: "Zuschneiden",
+const LABELS: Record<ToolId, TranslationKey> = {
+  select: "tool.select",
+  arrow: "tool.arrow",
+  pen: "tool.pen",
+  line: "tool.line",
+  rect: "tool.rect",
+  ellipse: "tool.ellipse",
+  highlight: "tool.highlight",
+  text: "tool.text",
+  marker: "tool.marker",
+  blur: "tool.blur",
+  blackout: "tool.blackout",
+  crop: "tool.crop",
 };
 
-function labelOf(t: ToolId): string {
-  return LABELS[t] ?? t;
+function labelOf(id: ToolId): TranslationKey {
+  return LABELS[id];
 }

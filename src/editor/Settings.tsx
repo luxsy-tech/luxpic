@@ -5,6 +5,7 @@ import { listen } from "@tauri-apps/api/event";
 import { api, type UpdateInfo } from "../api";
 import HotkeyChips from "../HotkeyChips";
 import { accelToDisplay, interpretKey, isRiskyBareHotkey } from "../hotkey";
+import { useT, tNodes, tErr, getLang, setLang, resetLang, LANG_NAMES, type Lang } from "../i18n";
 
 interface Props {
   open: boolean;
@@ -30,10 +31,15 @@ export default function SettingsDialog({
   onClose,
   onSaved,
 }: Props) {
+  const t = useT();
+
   const [recording, setRecording] = useState(false);
   const [pending, setPending] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  /** Gewählte Sprache ("auto" = Systemautomatik). */
+  const [lang, setLangState] = useState<Lang | "auto">(getLang());
 
   const [updateUrl, setUpdateUrl] = useState("");
   const [version, setVersion] = useState("");
@@ -67,7 +73,7 @@ export default function SettingsDialog({
     api
       .autostartStatus()
       .then(setAutostart)
-      .catch((e) => setAutostartError(typeof e === "string" ? e : String(e)));
+      .catch((e) => setAutostartError(tErr(typeof e === "string" ? e : String(e))));
     if (initialUpdate) {
       setUpdateStatus({ kind: "found", update: initialUpdate });
     }
@@ -84,12 +90,10 @@ export default function SettingsDialog({
         const enabled = await api.setAutostart(!autostart.enabled);
         setAutostart({ ...autostart, enabled });
         setAutostartMsg(
-          enabled
-            ? "Autostart aktiviert – LuxPic startet künftig ohne Fenster im Tray."
-            : "Autostart deaktiviert.",
+          enabled ? t("set.autostartEnabled") : t("set.autostartDisabled"),
         );
       } catch (e) {
-        setAutostartError(typeof e === "string" ? e : String(e));
+        setAutostartError(tErr(typeof e === "string" ? e : String(e)));
       } finally {
         setAutostartBusy(false);
       }
@@ -152,7 +156,7 @@ export default function SettingsDialog({
       try {
         await api.setUpdateUrl(updateUrl);
       } catch (err) {
-        setUpdateStatus({ kind: "error", msg: typeof err === "string" ? err : String(err) });
+        setUpdateStatus({ kind: "error", msg: tErr(typeof err === "string" ? err : String(err)) });
       }
     })();
   };
@@ -166,7 +170,7 @@ export default function SettingsDialog({
         const info = await api.checkForUpdate();
         setUpdateStatus(info ? { kind: "found", update: info } : { kind: "none" });
       } catch (err) {
-        setUpdateStatus({ kind: "error", msg: typeof err === "string" ? err : String(err) });
+        setUpdateStatus({ kind: "error", msg: tErr(typeof err === "string" ? err : String(err)) });
       } finally {
         setChecking(false);
       }
@@ -182,7 +186,7 @@ export default function SettingsDialog({
         // nach dem Installieren vom Installer neu gestartet.
       } catch (err) {
         setInstalling(false);
-        setUpdateStatus({ kind: "error", msg: typeof err === "string" ? err : String(err) });
+        setUpdateStatus({ kind: "error", msg: tErr(typeof err === "string" ? err : String(err)) });
       }
     })();
   };
@@ -221,7 +225,7 @@ export default function SettingsDialog({
       setRecording(false);
       setPending("");
       if (attempt.error) {
-        setError(attempt.error);
+        setError(tErr(attempt.error));
         return;
       }
       if (!attempt.accel) return;
@@ -234,7 +238,7 @@ export default function SettingsDialog({
           const saved = await api.setHotkey(accel);
           onSaved(saved);
         } catch (err) {
-          setError(typeof err === "string" ? err : String(err));
+          setError(tErr(typeof err === "string" ? err : String(err)));
         } finally {
           setBusy(false);
         }
@@ -254,7 +258,7 @@ export default function SettingsDialog({
         const saved = await api.setHotkey(defaultHotkey);
         onSaved(saved);
       } catch (err) {
-        setError(typeof err === "string" ? err : String(err));
+        setError(tErr(typeof err === "string" ? err : String(err)));
       } finally {
         setBusy(false);
       }
@@ -268,22 +272,22 @@ export default function SettingsDialog({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="settings-card" role="dialog" aria-label="Einstellungen">
+      <div className="settings-card" role="dialog" aria-label={t("set.title")}>
         <header className="settings-head">
-          <h2>Einstellungen</h2>
-          <button type="button" className="tbtn" onClick={onClose} aria-label="Schließen">
+          <h2>{t("set.title")}</h2>
+          <button type="button" className="tbtn" onClick={onClose} aria-label={t("common.close")}>
             ✕
           </button>
         </header>
 
         <div className="settings-row">
-          <span className="settings-label">Aufnahme-Tastenkombination</span>
+          <span className="settings-label">{t("set.hotkey")}</span>
           <div className="hotkey-row">
             <div className={`hotkey-pill ${recording ? "recording" : ""}`} aria-live="polite">
               {recording ? (
                 pending || (
                   <>
-                    Taste drücken <span className="recording-dots">…</span>
+                    {t("set.pressKey")} <span className="recording-dots">…</span>
                   </>
                 )
               ) : (
@@ -300,16 +304,16 @@ export default function SettingsDialog({
                 setPending("");
               }}
             >
-              {recording ? "Abbrechen" : "Ändern"}
+              {recording ? t("common.cancel") : t("set.change")}
             </button>
             <button
               type="button"
               className="tbtn"
               disabled={busy || recording || hotkey === defaultHotkey}
               onClick={reset}
-              title={`Standard: ${accelToDisplay(defaultHotkey)}`}
+              title={t("set.defaultTitle", { key: accelToDisplay(defaultHotkey) })}
             >
-              Standard
+              {t("set.default")}
             </button>
           </div>
         </div>
@@ -321,24 +325,15 @@ export default function SettingsDialog({
         )}
 
         {!recording && isRiskyBareHotkey(hotkey) && (
-          <p className="settings-warn" role="status">
-            Achtung: Diese Taste wird dann in allen Programmen die Eingabe
-            blockieren und nicht mehr als Zeichen getippt. Zum Ändern jederzeit
-            „Ändern“ drücken oder auf „Standard“ zurücksetzen.
-          </p>
+          <p className="settings-warn" role="status">{t("set.hotkeyWarning")}</p>
         )}
 
-        <p className="hint">
-          „Ändern“ klicken und dann die Taste bzw. Kombination drücken.
-          Kombinationen mit <kbd>Strg</kbd>, <kbd>Alt</kbd> oder <kbd>Shift</kbd>{" "}
-          sind empfehlenswert, damit die Taste sonst weiterhin zum Tippen nutzbar
-          bleibt. <kbd>Esc</kbd> bricht ab, <kbd>Esc</kbd> schließt das Fenster.
-        </p>
+        <p className="hint">{tNodes("set.hotkeyHint")}</p>
 
         <hr className="settings-sep" />
 
         <div className="settings-row">
-          <span className="settings-label">Auto-Update</span>
+          <span className="settings-label">{t("set.update")}</span>
           <div className="hotkey-row">
             <input
               type="url"
@@ -356,7 +351,7 @@ export default function SettingsDialog({
               disabled={checking || installing}
               onClick={doCheck}
             >
-              {checking ? "Suche …" : "Nach Updates suchen"}
+              {checking ? t("set.checking") : t("set.check")}
             </button>
           </div>
         </div>
@@ -364,32 +359,35 @@ export default function SettingsDialog({
         {updateStatus.kind === "found" && (
           <div className="update-box">
             <div className="update-title">
-              Update verfügbar: Version {updateStatus.update.version}
-              {version ? ` (aktuell ${version})` : ""}
+              {t("set.updateFound", { v: updateStatus.update.version })}
+              {version ? t("set.updateCurrent", { v: version }) : ""}
             </div>
             {updateStatus.update.notes && (
               <p className="update-notes">{updateStatus.update.notes}</p>
             )}
             {installing ? (
               <p className="update-progress">
-                Wird installiert …<br />
-                LuxPic startet nach dem Update automatisch neu.
+                {t("set.installing")}
+                <br />
+                {t("set.installingHint")}
               </p>
             ) : dl.phase === "loading" ? (
               <p className="update-progress">
-                Update wird im Hintergrund geladen …
+                {t("set.downloading")}
                 {dl.total ? ` ${Math.round((dl.done / dl.total) * 100)} %` : ""}
               </p>
             ) : dl.phase === "error" ? (
               <div className="update-actions">
-                <p className="settings-error">Download fehlgeschlagen: {dl.msg}</p>
+                <p className="settings-error">
+                  {t("set.downloadFailed", { msg: tErr(dl.msg ?? "") })}
+                </p>
                 <button type="button" className="tbtn" disabled={checking} onClick={doCheck}>
-                  Erneut versuchen
+                  {t("set.retry")}
                 </button>
               </div>
             ) : (
               <button type="button" className="tbtn primary" onClick={doInstall}>
-                Jetzt installieren
+                {t("set.install")}
               </button>
             )}
           </div>
@@ -397,8 +395,8 @@ export default function SettingsDialog({
 
         {updateStatus.kind === "none" && (
           <p className="update-none">
-            Kein Update verfügbar – du bist auf dem neuesten Stand
-            {version ? ` (Version ${version})` : ""}.
+            {t("set.upToDate")}
+            {version ? t("set.upToDateVersion", { v: version }) : ""}.
           </p>
         )}
 
@@ -411,28 +409,53 @@ export default function SettingsDialog({
         <hr className="settings-sep" />
 
         <div className="settings-row">
-          <span className="settings-label">Autostart</span>
+          <span className="settings-label">{t("set.language")}</span>
+          <div className="hotkey-row">
+            <select
+              className="settings-url"
+              value={lang}
+              onChange={(e) => {
+                const v = e.target.value;
+                if (v === "auto") {
+                  resetLang();
+                  setLangState("auto");
+                } else {
+                  setLang(v as Lang);
+                  setLangState(v as Lang);
+                }
+              }}
+            >
+              <option value="auto">{t("set.langAuto")}</option>
+              <option value="de">{LANG_NAMES.de}</option>
+              <option value="en">{LANG_NAMES.en}</option>
+              <option value="es">{LANG_NAMES.es}</option>
+            </select>
+          </div>
+        </div>
+
+        <hr className="settings-sep" />
+
+        <div className="settings-row">
+          <span className="settings-label">{t("set.autostart")}</span>
           <div className="autostart-row">
             <button
               type="button"
               className={`switch ${autostart?.enabled ? "on" : ""}`}
               role="switch"
               aria-checked={autostart?.enabled ?? false}
-              aria-label="Mit Windows starten"
+              aria-label={t("set.autostartOff")}
               disabled={!autostart || autostartBusy}
               onClick={toggleAutostart}
             >
               <span className="knob" />
             </button>
             <span className="autostart-text">
-              {autostart?.enabled
-                ? "Mit Windows starten – ohne Fenster, nur Tray + Hotkey"
-                : "Mit Windows starten"}
+              {autostart?.enabled ? t("set.autostartOn") : t("set.autostartOff")}
             </span>
           </div>
           {autostart?.enabled && (
             <p className="autostart-path">
-              Startet: <code>{autostart.path}</code> --hidden
+              {t("set.autostartPath", { path: autostart.path })}
             </p>
           )}
           {autostartMsg && <p className="update-none">{autostartMsg}</p>}
@@ -443,14 +466,7 @@ export default function SettingsDialog({
           )}
         </div>
 
-        <p className="hint">
-          LuxPic sucht beim Programmstart automatisch nach Updates und lädt
-          Funde im Hintergrund. Standard-Feed:{" "}
-          <kbd>github.com/luxsy-tech/luxpic</kbd> – eine eigene URL hier
-          überschreibt den Standard (leeres Feld = wieder GitHub). Der Feed
-          liefert eine <kbd>update.json</kbd> mit signiertem Installer.
-          Version: <strong>{version || "…"}</strong>
-        </p>
+        <p className="hint">{tNodes("set.updateHint", { v: version || "..." })}</p>
       </div>
     </div>
   );

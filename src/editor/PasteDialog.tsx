@@ -1,6 +1,8 @@
 //! Dialog "Bild einfügen": Platzierungsoptionen für ein Bild aus der
 //! Zwischenablage – übereinander (Objekt), unten anfügen oder oben anfügen.
 
+import { useT, tNodes, tErr } from "../i18n";
+
 export type PasteMode = "over" | "below" | "above";
 
 interface Props {
@@ -40,6 +42,7 @@ function DiagramAbove() {
 }
 
 export default function PasteDialog({ width, height, onChoose, onCancel }: Props) {
+  const t = useT();
   return (
     <div
       className="settings-backdrop"
@@ -47,40 +50,35 @@ export default function PasteDialog({ width, height, onChoose, onCancel }: Props
         if (e.target === e.currentTarget) onCancel();
       }}
     >
-      <div className="settings-card paste-card" role="dialog" aria-label="Bild einfügen">
+      <div className="settings-card paste-card" role="dialog" aria-label={t("ps.title")}>
         <header className="settings-head">
-          <h2>Bild einfügen</h2>
-          <button type="button" className="tbtn" onClick={onCancel} aria-label="Abbrechen">
+          <h2>{t("ps.title")}</h2>
+          <button type="button" className="tbtn" onClick={onCancel} aria-label={t("common.cancel")}>
             ✕
           </button>
         </header>
 
-        <p className="paste-dims">
-          {width} × {height} px aus der Zwischenablage – soll das Bild wohin?
-        </p>
+        <p className="paste-dims">{t("ps.sizeLine", { w: width, h: height })}</p>
 
         <div className="paste-choices">
           <button type="button" className="paste-choice" onClick={() => onChoose("over")}>
             <DiagramOver />
-            <strong>Übereinander</strong>
-            <span>als verschiebbares Objekt auf das Bild legen</span>
+            <strong>{t("ps.over")}</strong>
+            <span>{t("ps.overDesc")}</span>
           </button>
           <button type="button" className="paste-choice" onClick={() => onChoose("below")}>
             <DiagramBelow />
-            <strong>Unten anfügen</strong>
-            <span>Bild wächst nach unten, Inhalt bleibt liegen</span>
+            <strong>{t("ps.below")}</strong>
+            <span>{t("ps.belowDesc")}</span>
           </button>
           <button type="button" className="paste-choice" onClick={() => onChoose("above")}>
             <DiagramAbove />
-            <strong>Oben anfügen</strong>
-            <span>Bild wächst nach oben, Inhalt rutscht mit</span>
+            <strong>{t("ps.above")}</strong>
+            <span>{t("ps.aboveDesc")}</span>
           </button>
         </div>
 
-        <p className="hint">
-          <kbd>Esc</kbd> bricht ab · <kbd>Strg</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd> fügt immer als
-          neues Bild ein
-        </p>
+        <p className="hint">{tNodes("ps.hint")}</p>
       </div>
     </div>
   );

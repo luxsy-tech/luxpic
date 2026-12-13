@@ -2,35 +2,41 @@
 //! Aufnahme aus Tastaturereignissen, Aufbau der Accelerator-Zeichenkette
 //! (Syntax des Tauri-Global-Shortcut-Plugins) und deutsche Anzeige.
 
-const MOD_LABELS: Record<string, string> = {
-  Ctrl: "Strg",
-  Shift: "Shift",
-  Alt: "Alt",
-  Super: "Win",
-  CmdOrControl: "Strg",
+import { t, type TranslationKey } from "./i18n";
+
+const MOD_LABELS: Record<string, TranslationKey> = {
+  Ctrl: "key.ctrl",
+  Shift: "key.shift",
+  Alt: "key.alt",
+  Super: "key.win",
+  CmdOrControl: "key.ctrl",
 };
 
-const KEY_LABELS: Record<string, string> = {
-  Space: "Leertaste",
-  Enter: "Enter",
-  Escape: "Esc",
-  Backspace: "Rücktaste",
-  Delete: "Entf",
-  Tab: "Tab",
-  Insert: "Einfg",
-  Home: "Pos1",
-  End: "Ende",
-  PageUp: "Bild ↑",
-  PageDown: "Bild ↓",
+const KEY_LABELS: Record<string, TranslationKey> = {
+  Space: "key.space",
+  Enter: "key.enter",
+  Escape: "key.escape",
+  Backspace: "key.backspace",
+  Delete: "key.delete",
+  Tab: "key.tab",
+  Insert: "key.insert",
+  Home: "key.home",
+  End: "key.end",
+  PageUp: "key.pageUp",
+  PageDown: "key.pageDown",
+  PrintScreen: "key.printScreen",
+  CapsLock: "key.capsLock",
+  NumpadAdd: "key.numpadAdd",
+  NumpadSubtract: "key.numpadSubtract",
+  NumpadEnter: "key.numpadEnter",
+};
+
+/** Pfeiltasten sind sprachunabhängige Symbole. */
+const ARROW_LABELS: Record<string, string> = {
   ArrowUp: "↑",
   ArrowDown: "↓",
   ArrowLeft: "←",
   ArrowRight: "→",
-  PrintScreen: "Druck",
-  CapsLock: "Feststelltaste",
-  NumpadAdd: "NUM +",
-  NumpadSubtract: "NUM −",
-  NumpadEnter: "NUM Enter",
 };
 
 const MODIFIER_KEYS = ["Control", "Shift", "Alt", "Meta"];
@@ -38,10 +44,12 @@ const MODIFIER_KEYS = ["Control", "Shift", "Alt", "Meta"];
 /** "Ctrl+Shift+A" → ["Strg", "Shift", "A"] */
 export function accelTokens(accel: string): string[] {
   return accel.split("+").map((token) => {
-    if (MOD_LABELS[token]) return MOD_LABELS[token];
+    const mod = MOD_LABELS[token];
+    if (mod) return t(mod);
     if (/^Key[A-Z]$/.test(token)) return token.slice(3);
-    if (KEY_LABELS[token]) return KEY_LABELS[token];
-    return token;
+    const key = KEY_LABELS[token];
+    if (key) return t(key);
+    return ARROW_LABELS[token] ?? token;
   });
 }
 
@@ -58,10 +66,10 @@ export function isModifierKey(key: string): boolean {
 /** Modifier-Vorschau beim Aufnehmen, z. B. "Strg + Shift + …" */
 function modifierPreview(e: KeyboardEvent): string[] {
   const mods: string[] = [];
-  if (e.ctrlKey) mods.push("Strg");
-  if (e.altKey) mods.push("Alt");
-  if (e.shiftKey) mods.push("Shift");
-  if (e.metaKey) mods.push("Win");
+  if (e.ctrlKey) mods.push(t("key.ctrl"));
+  if (e.altKey) mods.push(t("key.alt"));
+  if (e.shiftKey) mods.push(t("key.shift"));
+  if (e.metaKey) mods.push(t("key.win"));
   mods.push("…");
   return mods;
 }
@@ -119,7 +127,7 @@ export function interpretKey(e: KeyboardEvent): KeyAttempt {
 
   const key = keyToken(e);
   if (!key) {
-    return { error: "Diese Taste wird nicht unterstützt." };
+    return { error: t("hotkey.unsupported") };
   }
 
   return { accel: [...mods, key].join("+") };

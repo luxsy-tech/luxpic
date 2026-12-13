@@ -1,6 +1,7 @@
 //! Obere Werkzeugleiste: Werkzeuge, Farben/Eigenschaften, Aktionen.
 
 import type { ToolId } from "../types";
+import { useT, tErr, type TranslationKey } from "../i18n";
 import {
   IconArrow,
   IconBlackout,
@@ -42,19 +43,19 @@ export const SWATCHES = [
 const STROKE_WIDTHS = [2, 4, 6, 8, 12];
 const FONT_SIZES = [14, 18, 24, 32, 48];
 
-const TOOLS: Array<{ id: ToolId; label: string; key: string; Icon: typeof IconCursor }> = [
-  { id: "select", label: "Auswählen", key: "V", Icon: IconCursor },
-  { id: "arrow", label: "Pfeil", key: "A", Icon: IconArrow },
-  { id: "pen", label: "Freihand", key: "P", Icon: IconPen },
-  { id: "line", label: "Linie", key: "L", Icon: IconLine },
-  { id: "rect", label: "Rechteck", key: "R", Icon: IconRect },
-  { id: "ellipse", label: "Ellipse", key: "O", Icon: IconEllipse },
-  { id: "highlight", label: "Hervorheben", key: "H", Icon: IconHighlight },
-  { id: "text", label: "Text", key: "T", Icon: IconText },
-  { id: "marker", label: "Nummerierung", key: "N", Icon: IconMarker },
-  { id: "blur", label: "Unschärfe", key: "B", Icon: IconBlur },
-  { id: "blackout", label: "Schwärzen", key: "S", Icon: IconBlackout },
-  { id: "crop", label: "Zuschneiden", key: "C", Icon: IconCrop },
+const TOOLS: Array<{ id: ToolId; labelKey: TranslationKey; key: string; Icon: typeof IconCursor }> = [
+  { id: "select", labelKey: "tool.select", key: "V", Icon: IconCursor },
+  { id: "arrow", labelKey: "tool.arrow", key: "A", Icon: IconArrow },
+  { id: "pen", labelKey: "tool.pen", key: "P", Icon: IconPen },
+  { id: "line", labelKey: "tool.line", key: "L", Icon: IconLine },
+  { id: "rect", labelKey: "tool.rect", key: "R", Icon: IconRect },
+  { id: "ellipse", labelKey: "tool.ellipse", key: "O", Icon: IconEllipse },
+  { id: "highlight", labelKey: "tool.highlight", key: "H", Icon: IconHighlight },
+  { id: "text", labelKey: "tool.text", key: "T", Icon: IconText },
+  { id: "marker", labelKey: "tool.marker", key: "N", Icon: IconMarker },
+  { id: "blur", labelKey: "tool.blur", key: "B", Icon: IconBlur },
+  { id: "blackout", labelKey: "tool.blackout", key: "S", Icon: IconBlackout },
+  { id: "crop", labelKey: "tool.crop", key: "C", Icon: IconCrop },
 ];
 
 const STROKE_TYPES = new Set<ToolId>(["arrow", "line", "pen", "rect", "ellipse"]);
@@ -120,6 +121,7 @@ interface ToolbarProps {
 }
 
 export default function Toolbar(props: ToolbarProps) {
+  const t = useT();
   const {
     tool,
     onTool,
@@ -159,31 +161,34 @@ export default function Toolbar(props: ToolbarProps) {
   return (
     <header className="toolbar">
       <div className="tool-group">
-        {TOOLS.map(({ id, label, key, Icon }) => (
-          <button
-            key={id}
-            type="button"
-            className={`tbtn tool ${tool === id ? "active" : ""}`}
-            title={`${label} (${key})`}
-            aria-label={label}
-            aria-pressed={tool === id}
-            onClick={() => onTool(id)}
-          >
-            <Icon />
-          </button>
-        ))}
+        {TOOLS.map(({ id, labelKey, key, Icon }) => {
+          const label = t(labelKey);
+          return (
+            <button
+              key={id}
+              type="button"
+              className={`tbtn tool ${tool === id ? "active" : ""}`}
+              title={`${label} (${key})`}
+              aria-label={label}
+              aria-pressed={tool === id}
+              onClick={() => onTool(id)}
+            >
+              <Icon />
+            </button>
+          );
+        })}
       </div>
 
       <div className="group-sep" />
 
       {cropPending ? (
         <div className="crop-bar">
-          <span>Ausschnitt wählen</span>
-          <button type="button" className="tbtn primary" onClick={onCropApply} title="Anwenden (Enter)">
-            Anwenden
+          <span>{t("tb.cropSelect")}</span>
+          <button type="button" className="tbtn primary" onClick={onCropApply} title={t("tb.apply")}>
+            {t("common.apply")}
           </button>
-          <button type="button" className="tbtn" onClick={onCropCancel} title="Abbrechen (Esc)">
-            Abbrechen
+          <button type="button" className="tbtn" onClick={onCropCancel} title={t("tb.cancel")}>
+            {t("common.cancel")}
           </button>
         </div>
       ) : (
@@ -195,20 +200,20 @@ export default function Toolbar(props: ToolbarProps) {
                 type="button"
                 className={`swatch ${color.toLowerCase() === c ? "active" : ""}`}
                 style={{ background: c }}
-                title={`Farbe ${c}`}
+                title={t("tb.colorSwatch", { color: c })}
                 onClick={() => onColor(c)}
               />
             ))}
             <input
               type="color"
               value={color}
-              title="Eigene Farbe"
+              title={t("tb.customColor")}
               onChange={(e) => onColor(e.target.value)}
             />
           </div>
 
           {showStroke && (
-            <div className="tool-group widths" role="group" aria-label="Linienstärke">
+            <div className="tool-group widths" role="group" aria-label={t("tb.lineWidth")}>
               {STROKE_WIDTHS.map((w) => (
                 <button
                   key={w}
@@ -225,7 +230,7 @@ export default function Toolbar(props: ToolbarProps) {
 
           {showFont && (
             <label className="field">
-              Schriftgröße
+              {t("tb.fontSize")}
               <select value={fontSize} onChange={(e) => onFontSize(Number(e.target.value))}>
                 {FONT_SIZES.map((n) => (
                   <option key={n} value={n}>
@@ -238,7 +243,7 @@ export default function Toolbar(props: ToolbarProps) {
 
           {showBlur && (
             <label className="field range">
-              Unschärfe
+              {t("tool.blur")}
               <input
                 type="range"
                 min={4}
@@ -259,8 +264,8 @@ export default function Toolbar(props: ToolbarProps) {
                 className="tbtn"
                 disabled={!selection.canRaise}
                 onClick={onRaise}
-                title="Auswahl nach vorn"
-                aria-label="Auswahl nach vorn"
+                title={t("tb.raise")}
+                aria-label={t("tb.raise")}
               >
                 <IconBringFront />
               </button>
@@ -269,8 +274,8 @@ export default function Toolbar(props: ToolbarProps) {
                 className="tbtn"
                 disabled={!selection.canLower}
                 onClick={onLower}
-                title="Auswahl nach hinten"
-                aria-label="Auswahl nach hinten"
+                title={t("tb.lower")}
+                aria-label={t("tb.lower")}
               >
                 <IconSendBack />
               </button>
@@ -291,8 +296,8 @@ export default function Toolbar(props: ToolbarProps) {
                   className="tbtn"
                   disabled={history.index <= 0}
                   onClick={history.onPrev}
-                  title="Vorheriges Bild (Alt + ←)"
-                  aria-label="Vorheriges Bild"
+                  title={t("tb.prev")}
+                  aria-label={t("tb.prevLabel")}
                 >
                   <IconPrev />
                 </button>
@@ -300,7 +305,7 @@ export default function Toolbar(props: ToolbarProps) {
                   type="button"
                   className={`tbtn hist-index ${history.open ? "active" : ""}`}
                   onClick={history.onToggleOpen}
-                  title="Screenshot-Verlauf"
+                  title={t("tb.history")}
                   aria-expanded={history.open}
                 >
                   {history.index + 1}/{history.count}
@@ -311,8 +316,8 @@ export default function Toolbar(props: ToolbarProps) {
                   className="tbtn"
                   disabled={history.index >= history.count - 1}
                   onClick={history.onNext}
-                  title="Nächstes Bild (Alt + →)"
-                  aria-label="Nächstes Bild"
+                  title={t("tb.next")}
+                  aria-label={t("tb.nextLabel")}
                 >
                   <IconNext />
                 </button>
@@ -321,8 +326,8 @@ export default function Toolbar(props: ToolbarProps) {
               {history.open && (
                 <>
                   <div className="hist-backdrop" onClick={history.onClose} />
-                  <div className="history-pop" role="dialog" aria-label="Screenshot-Verlauf">
-                    <div className="hist-head">Screenshot-Verlauf</div>
+                  <div className="history-pop" role="dialog" aria-label={t("tb.history")}>
+                    <div className="hist-head">{t("tb.history")}</div>
                     <div className="hist-list">
                       {history.items.map((it) => (
                         <div key={it.id} className={`hist-row ${it.current ? "current" : ""}`}>
@@ -331,7 +336,7 @@ export default function Toolbar(props: ToolbarProps) {
                             checked={it.checked}
                             onChange={() => history.onCheck(it.id)}
                             onClick={(e) => e.stopPropagation()}
-                            aria-label={`${it.name} für Zusammenführung auswählen`}
+                            aria-label={t("tb.selectForCombine", { name: it.name })}
                           />
                           <div
                             className="hist-main"
@@ -353,9 +358,9 @@ export default function Toolbar(props: ToolbarProps) {
                         type="button"
                         className="tbtn"
                         onClick={history.onToggleDir}
-                        title="Richtung der Zusammenführung wechseln"
+                        title={t("tb.combine")}
                       >
-                        {history.dir === "v" ? "↕ Senkrecht" : "↔ Waagerecht"}
+                        {history.dir === "v" ? t("tb.combineVertical") : t("tb.combineHorizontal")}
                       </button>
                       <button
                         type="button"
@@ -363,7 +368,7 @@ export default function Toolbar(props: ToolbarProps) {
                         disabled={history.combineCount < 2}
                         onClick={history.onCombine}
                       >
-                        Zusammenführen ({history.combineCount})
+                        {t("tb.combineRun", { n: history.combineCount })}
                       </button>
                     </div>
                   </div>
@@ -374,10 +379,10 @@ export default function Toolbar(props: ToolbarProps) {
           </>
         )}
 
-        <button type="button" className="tbtn" disabled={!canUndo} onClick={onUndo} title="Rückgängig (Strg+Z)">
+        <button type="button" className="tbtn" disabled={!canUndo} onClick={onUndo} title={t("tb.undo")}>
           <IconUndo />
         </button>
-        <button type="button" className="tbtn" disabled={!canRedo} onClick={onRedo} title="Wiederholen (Strg+Y)">
+        <button type="button" className="tbtn" disabled={!canRedo} onClick={onRedo} title={t("tb.redo")}>
           <IconRedo />
         </button>
         <div className="group-sep" />
@@ -386,36 +391,36 @@ export default function Toolbar(props: ToolbarProps) {
           className="tbtn"
           disabled={!hasImage}
           onClick={onCopy}
-          title="Kopieren (Strg+C)"
+          title={t("tb.copyTitle")}
         >
           <IconCopy />
-          <span className="btn-label">Kopieren</span>
+          <span className="btn-label">{t("common.copy")}</span>
         </button>
         <button
           type="button"
           className="tbtn"
           disabled={!hasImage}
           onClick={onSave}
-          title="Speichern (Strg+S)"
+          title={t("tb.saveTitle")}
         >
           <IconSave />
-          <span className="btn-label">Speichern</span>
+          <span className="btn-label">{t("common.save")}</span>
         </button>
-        <button type="button" className="tbtn" onClick={onOpen} title="Bild öffnen …">
+        <button type="button" className="tbtn" onClick={onOpen} title={t("tb.openTitle")}>
           <IconOpen />
-          <span className="btn-label">Öffnen</span>
+          <span className="btn-label">{t("common.open")}</span>
         </button>
-        <button type="button" className="tbtn primary" onClick={onNew} title={`Neue Aufnahme (${hotkeyDisplay})`}>
+        <button type="button" className="tbtn primary" onClick={onNew} title={`${t("tb.new")} (${hotkeyDisplay})`}>
           <IconCamera />
-          <span>Neue Aufnahme</span>
+          <span>{t("tb.new")}</span>
         </button>
         <div className="group-sep" />
         <button
           type="button"
           className="tbtn"
           onClick={onSettings}
-          title="Einstellungen"
-          aria-label="Einstellungen"
+          title={t("tb.settings")}
+          aria-label={t("tb.settings")}
         >
           <IconGear />
         </button>

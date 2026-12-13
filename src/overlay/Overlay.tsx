@@ -8,6 +8,7 @@
 import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { api } from "../api";
+import { useT, tNodes, tErr } from "../i18n";
 
 interface Pt {
   x: number;
@@ -123,6 +124,7 @@ function applyMove(o: Sel, start: Pt, p: Pt): Sel {
 type Busy = null | "single" | "scroll" | "video";
 
 export default function Overlay() {
+  const t = useT();
   const [sel, setSel] = useState<Sel | null>(null);
   const [busy, setBusy] = useState<Busy>(null);
   const [error, setError] = useState<string | null>(null);
@@ -187,7 +189,7 @@ export default function Overlay() {
     } catch (e) {
       // Fehlerfall: Rust zeigt das Overlay wieder – Auswahl erlauben es erneut.
       setBusy(null);
-      setError(typeof e === "string" ? e : String(e));
+      setError(tErr(typeof e === "string" ? e : String(e)));
       setSel(null);
     }
   }, []);
@@ -310,7 +312,10 @@ export default function Overlay() {
   const dpr = window.devicePixelRatio || 1;
   const badgeAbove = sel ? sel.y > 30 : true;
   const px = sel
-    ? `${Math.max(1, Math.round(sel.w * dpr))} × ${Math.max(1, Math.round(sel.h * dpr))} px`
+    ? t("ov.px", {
+        w: Math.max(1, Math.round(sel.w * dpr)),
+        h: Math.max(1, Math.round(sel.h * dpr)),
+      })
     : "";
 
   // Der Hinweis darf NICHT in die Aufnahme-Region ragen: Das Scrollbild
@@ -370,11 +375,11 @@ export default function Overlay() {
           >
             {busy ? (
               busy === "scroll" ? (
-                "Scrollbild – jetzt selbst scrollen …"
+                t("ov.busyScroll")
               ) : busy === "video" ? (
-                "Video wird aufgenommen … Enter/Hotkey = beenden"
+                t("ov.busyVideo")
               ) : (
-                "Wird aufgenommen …"
+                t("ov.busySingle")
               )
             ) : (
               <>
@@ -385,25 +390,25 @@ export default function Overlay() {
                   onPointerDown={(e) => e.stopPropagation()}
                   onClick={() => void confirm(sel)}
                 >
-                  Aufnehmen
+                  {t("ov.accept")}
                 </button>
                 <button
                   type="button"
                   className="ov-accept ov-scroll"
-                  title="Bereich mehrfach fotografieren, während du selbst scrollst – wird zu einem langen Bild zusammengesetzt"
+                  title={t("ov.scrollTitle")}
                   onPointerDown={(e) => e.stopPropagation()}
                   onClick={() => void run(sel, "scroll")}
                 >
-                  Scrollbild
+                  {t("ov.scroll")}
                 </button>
                 <button
                   type="button"
                   className="ov-accept ov-video"
-                  title="Bereich als Video aufnehmen (30 fps, mit Mauszeiger) – Enter oder Hotkey beendet die Aufnahme"
+                  title={t("ov.videoTitle")}
                   onPointerDown={(e) => e.stopPropagation()}
                   onClick={() => void run(sel, "video")}
                 >
-                  Video
+                  {t("ov.video")}
                 </button>
               </>
             )}
@@ -414,39 +419,20 @@ export default function Overlay() {
       {error && (
         <div className="ov-error" role="alert">
           {error}
-          <span className="ov-error-hint"> – Esc zum Schließen, erneut versuchen</span>
+          <span className="ov-error-hint">{t("ov.errClose")}</span>
         </div>
       )}
 
       {!error &&
         (busy === "scroll" || (busy === "video" && hintOutside)) && (
         <div className="ov-hint" style={hintStyle}>
-          {busy === "video" ? (
-            <>
-              Video aufnehmen – <kbd>Enter</kbd> oder nochmal <kbd>Hotkey</kbd> = beenden ·{" "}
-              <kbd>Esc</kbd> = verwerfen
-            </>
-          ) : (
-            <>
-              Selbst scrollen – <kbd>Enter</kbd> oder nochmal <kbd>Hotkey</kbd> = fertig ·{" "}
-              <kbd>Esc</kbd> = verwerfen
-            </>
-          )}
+          {busy === "video" ? tNodes("ov.hintVideo") : tNodes("ov.hintScroll")}
         </div>
       )}
 
       {!error && !busy && (
         <div className="ov-hint" style={hintStyle}>
-          {sel ? (
-            <>
-              Innen ziehen = verschieben · Griffpunkte = Größe ·{" "}
-              <kbd>Doppelklick</kbd> oder <kbd>Enter</kbd> = aufnehmen
-            </>
-          ) : (
-            <>
-              Bereich aufziehen und loslassen zum Festlegen · <kbd>Esc</kbd> bricht ab
-            </>
-          )}
+          {sel ? tNodes("ov.hintSel") : tNodes("ov.hintDraw")}
         </div>
       )}
     </div>

@@ -9,6 +9,7 @@
 import { useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { api, type VideoInfo } from "../api";
+import { useT, tErr, type TranslationKey } from "../i18n";
 
 /** Ausschnitt in normalisierten Koordinaten (0..1 relativ zur Anzeige). */
 interface Crop {
@@ -34,6 +35,7 @@ export default function VideoTools({
   url: string;
   onError: () => void;
 }) {
+  const t = useT();
   const videoRef = useRef<HTMLVideoElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const [duration, setDuration] = useState(video.seconds);
@@ -173,7 +175,7 @@ export default function VideoTools({
       });
       // "video:ready" meldet das Ergebnis → die Vorschau wechselt automatisch.
     } catch (e) {
-      setError(typeof e === "string" ? e : String(e));
+      setError(tErr(typeof e === "string" ? e : String(e)));
     } finally {
       setExporting(false);
     }
@@ -219,13 +221,18 @@ export default function VideoTools({
       <div className="video-meta">
         <strong>{video.name}</strong>
         <span>
-          {video.width} × {video.height} px · {fmt(duration)} · {video.frames} Frames
+          {t("vt.meta", {
+            w: video.width,
+            h: video.height,
+            dur: fmt(duration),
+            n: video.frames,
+          })}
         </span>
       </div>
 
       <div className="video-cut">
         <label>
-          <span>Anfang {fmt(start)}</span>
+          <span>{t("vt.cutStart", { time: fmt(start) })}</span>
           <input
             type="range"
             min={0}
@@ -237,7 +244,7 @@ export default function VideoTools({
           />
         </label>
         <label>
-          <span>Ende {fmt(end)}</span>
+          <span>{t("vt.cutEnd", { time: fmt(end) })}</span>
           <input
             type="range"
             min={0}
@@ -252,7 +259,7 @@ export default function VideoTools({
 
       <div className="video-actions">
         <button type="button" className="tbtn" onClick={playRange} disabled={exporting || duration <= 0}>
-          Auswahl abspielen
+          {t("vt.playRange")}
         </button>
         <button
           type="button"
@@ -260,7 +267,7 @@ export default function VideoTools({
           disabled={exporting || !sized}
           onClick={() => setDrawing((d) => !d)}
         >
-          {drawing ? "Zeichnen beenden" : crop ? "Ausschnitt ändern" : "Ausschnitt zeichnen"}
+          {drawing ? t("vt.drawStop") : crop ? t("vt.drawEdit") : t("vt.drawStart")}
         </button>
         <button
           type="button"
@@ -268,32 +275,25 @@ export default function VideoTools({
           disabled={!crop || exporting}
           onClick={() => setCrop(null)}
         >
-          Ausschnitt aufheben
+          {t("vt.cropClear")}
         </button>
         <button
           type="button"
           className="tbtn primary"
           disabled={exporting || duration <= 0}
           onClick={() => void doExport()}
-          title={
-            trimmed || crop
-              ? "Nur die gewählte Auswahl als neue Datei speichern – die Ursprungsdatei bleibt erhalten"
-              : "Kopie der Aufnahme speichern"
-          }
+          title={trimmed || crop ? t("vt.saveSelectionTitle") : t("vt.saveCopyTitle")}
         >
           {exporting
-            ? `Speichert … ${Math.round(progress * 100)} %`
+            ? t("vt.saving", { n: Math.round(progress * 100) })
             : crop || trimmed
-              ? "Auswahl speichern"
-              : "Kopie speichern"}
+              ? t("vt.saveSelection")
+              : t("vt.saveCopy")}
         </button>
       </div>
 
       {error && <div className="video-error">{error}</div>}
-      <div className="video-hint">
-        „Ausschnitt zeichnen" und im Bild aufziehen · Schieberegler setzen Anfang/Ende · die
-        Aufnahme bleibt unverändert
-      </div>
+      <div className="video-hint">{t("vt.hint")}</div>
     </div>
   );
 }

@@ -4,7 +4,11 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import Editor from "./editor/Editor";
 import Overlay from "./overlay/Overlay";
 import { api } from "./api";
+import { initLang } from "./i18n";
 import "./styles.css";
+
+// Spracheinstellung aus dem lokalen Speicher (oder Systemsprache) übernehmen.
+initLang();
 
 // Fehler sichtbar machen ( landen in der Konsole des Tauri-Prozesses )
 window.addEventListener("error", (e) => {
