@@ -1,15 +1,15 @@
 {
-  "version": "1.2.0",
-  "notes": "LuxPic v1.2.0",
-  "pub_date": "2026-12-13T09:14:25.382Z",
+  "version": "1.2.1",
+  "notes": "LuxPic v1.2.1",
+  "pub_date": "2026-12-15T11:36:27.775Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSL1J5YkFXMENFeDJMekVuV0dTTUlWazRiRUw2ZkQremkzWlp2a3dkSGlHY1BsUXhMKys5TDN2RlZEeEVxSGVoRlVoN1lhTUJZeitSUVA3V3M5QlE3MzVjdEFjS2tPbGdvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MTUzMjY1CWZpbGU6THV4UGljXzEuMi4wX3g2NC1zZXR1cC5leGUJdmVyc2lvbjoxLjIuMApNSkprRDMvd3hCakJxcnI5TDZRUVo0a2JJbVJEdWVDcGF0bzlFSGxXa2Fjcndhd3Uvb3JoSHJyYVdFQVFBVUl2bkxGYzNOa2syd0JEYkVUZ1N4U0JBUT09Cg==",
-      "url": "https://github.com/luxsy-tech/luxpic/releases/download/v1.2.0/LuxPic_1.2.0_x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSL1J5YkFXMENFeDB4R1lrdE1Ud1NPK2ViWml3RXRDanhoOHNTTGZxSGszZnJwcnpPMjdwRnBJNU96TFhyQUV1UGEwOWRyR3VDaFBuNHFTZW1pd1h5U2c5OWJnRFhxM0FzPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MzM0NTg3CWZpbGU6THV4UGljXzEuMi4xX3g2NC1zZXR1cC5leGUJdmVyc2lvbjoxLjIuMQpKY2JLZHhkOGhpdE90MG5kNGpVZ25pWnNIcWcvem1TU0N5dnVOUTl1Wittd0MveFlKb3VrL2xub3VHaEI5Z1VmUWhaSUNkeFRVZ2ZQRDd0akNoMGFBUT09Cg==",
+      "url": "https://github.com/luxsy-tech/luxpic/releases/download/v1.2.1/LuxPic_1.2.1_x64-setup.exe"
     },
     "windows-x86_64-nsis": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSL1J5YkFXMENFeDJMekVuV0dTTUlWazRiRUw2ZkQremkzWlp2a3dkSGlHY1BsUXhMKys5TDN2RlZEeEVxSGVoRlVoN1lhTUJZeitSUVA3V3M5QlE3MzVjdEFjS2tPbGdvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MTUzMjY1CWZpbGU6THV4UGljXzEuMi4wX3g2NC1zZXR1cC5leGUJdmVyc2lvbjoxLjIuMApNSkprRDMvd3hCakJxcnI5TDZRUVo0a2JJbVJEdWVDcGF0bzlFSGxXa2Fjcndhd3Uvb3JoSHJyYVdFQVFBVUl2bkxGYzNOa2syd0JEYkVUZ1N4U0JBUT09Cg==",
-      "url": "https://github.com/luxsy-tech/luxpic/releases/download/v1.2.0/LuxPic_1.2.0_x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSL1J5YkFXMENFeDB4R1lrdE1Ud1NPK2ViWml3RXRDanhoOHNTTGZxSGszZnJwcnpPMjdwRnBJNU96TFhyQUV1UGEwOWRyR3VDaFBuNHFTZW1pd1h5U2c5OWJnRFhxM0FzPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MzM0NTg3CWZpbGU6THV4UGljXzEuMi4xX3g2NC1zZXR1cC5leGUJdmVyc2lvbjoxLjIuMQpKY2JLZHhkOGhpdE90MG5kNGpVZ25pWnNIcWcvem1TU0N5dnVOUTl1Wittd0MveFlKb3VrL2xub3VHaEI5Z1VmUWhaSUNkeFRVZ2ZQRDd0akNoMGFBUT09Cg==",
+      "url": "https://github.com/luxsy-tech/luxpic/releases/download/v1.2.1/LuxPic_1.2.1_x64-setup.exe"
     }
   }
 }
