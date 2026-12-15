@@ -102,6 +102,27 @@ pub async fn finish_video(state: State<'_, LuxState>) -> Result<(), String> {
     Ok(())
 }
 
+/// Wartet, bis das Overlay-Fenster nicht mehr sichtbar ist (höchstens
+/// `timeout_ms`). `hide()` meldet nur den Wunsch an – bis das Fenster
+/// tatsächlich weg ist, kann es dauern (der Haupt-Thread kann beschäftigt
+/// sein). Wird zu früh fotografiert, landet das Overlay im Screenshot.
+fn wait_overlay_hidden(app: &AppHandle, timeout_ms: u64) -> bool {
+    let start = std::time::Instant::now();
+    loop {
+        let hidden = app
+            .get_webview_window("overlay")
+            .map(|w| !w.is_visible().unwrap_or(false))
+            .unwrap_or(true);
+        if hidden {
+            return true;
+        }
+        if start.elapsed().as_millis() >= u128::from(timeout_ms) {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(16));
+    }
+}
+
 /// Auswahlbereich (CSS-Pixel des Overlays) aufnehmen, PNG speichern,
 /// Editor-Fenster anzeigen und "capture:ready" senden.
 #[tauri::command]
@@ -140,9 +161,12 @@ pub async fn capture_region(
     ah = ah.min((info.y as i64 + info.h as i64 - ay as i64).max(1) as u32);
 
     // Eigenes Overlay zuerst verstecken: sonst wäre der Abdunkler mit im Bild.
+    // WICHTIG: Erst wenn das Fenster wirklich verschwunden ist UND der
+    // Compositor das Bild aktualisiert hat, darf fotografiert werden – sonst
+    // landen Rahmen, Griffpunkte und Badge selbst im Screenshot.
     crate::hide_overlay(&app);
-    // Einen Frame warten, damit die Oberfläche ohne Overlay neu gezeichnet wird.
-    std::thread::sleep(std::time::Duration::from_millis(90));
+    wait_overlay_hidden(&app, 800);
+    std::thread::sleep(std::time::Duration::from_millis(250));
 
     let img = match capture::capture_region_abs(ax, ay, aw, ah) {
         Ok(img) => img,
